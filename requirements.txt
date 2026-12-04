@@ -6,3 +6,4 @@ python-multipart>=0.0.22,<1
 httpx>=0.28,<1
 pycasbin>=2.7,<3
 pytest>=8,<10
+cryptography>=44,<50

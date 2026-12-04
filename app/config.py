@@ -23,3 +23,7 @@ class Settings:
     reddit_client_secret: str = field(default_factory=lambda: os.getenv("NEXORA_REDDIT_CLIENT_SECRET", ""), repr=False)
     reddit_user_agent: str = field(default_factory=lambda: os.getenv("NEXORA_REDDIT_USER_AGENT", ""))
     refresh_max_age: int = field(default_factory=lambda: int(os.getenv("NEXORA_BOARDS_MAX_AGE_MINUTES", "60")))
+    agentrouter_model: str = field(default_factory=lambda: os.getenv("NEXORA_AGENTROUTER_MODEL", "deepseek-v4-flash"))
+    lever_boards: str = field(default_factory=lambda: os.getenv("NEXORA_LEVER_BOARDS", "spotify=Spotify,zoox=Zoox,palantir=Palantir"))
+    ashby_boards: str = field(default_factory=lambda: os.getenv("NEXORA_ASHBY_BOARDS", "notion=Notion"))
+    background_refresh: int = field(default_factory=lambda: int(os.getenv("NEXORA_BACKGROUND_REFRESH_MINUTES", "0")))

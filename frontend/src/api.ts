@@ -4,13 +4,13 @@ export type Person = {id:string; name:string; email:string|null; demo:boolean}
 export type Skill = {name:string; evidence:string; resume_supported?:boolean}
 export type Profile = {
   name:string; university:string; degree:string; branch:string; academic_year:number|null; graduation_year:number|null;
-  location:string; preferred_location:string; interests:string[]; industries:string[]; employment:string; target:string;
+  location:string; preferred_location:string; preferred_workplace?:string; assessed_skills?:string[]; interests:string[]; industries:string[]; employment:string; target:string;
   education:string[]; experience:string[]; experience_years:number|null; projects:string[]; certifications:string[];
   achievements:string[]; links:string[]; skills:Skill[];
 }
 export type ProfileRecord = {data:Profile; onboarding_done:boolean}
 export type Job = {id:string; title:string; company:string; description:string; category:string|null; employment:string|null;
-  location:string|null; workplace:string|null; url:string|null; demo:boolean; source:string; source_url:string|null; source_error:string|null;
+  location:string|null; workplace:string|null; url:string|null; apply_url?:string|null; country?:string|null; currency?:string|null; link_status?:string|null; link_checked_at?:string|null; first_seen?:string|null; demo:boolean; source:string; source_url:string|null; source_error:string|null;
   published:string|null; deadline:string|null; salary:string|null; verified_at:string|null; status:string;
   requirements:{required?:string[]; preferred?:string[]; years?:number[]; degrees?:string[]; experience_years?:number; qualifications?:string[]}}
 export type Evidence = {skill:string; requirement:string; state:string; detail:string}
@@ -18,11 +18,11 @@ export type Match = {eligibility:string; compatibility:number|null; checks:{labe
 export type Resume = {id:string; filename:string; version:number; status:string; error:string|null; created_at:string; extracted:Partial<Profile>}
 export type Career = {id:string; title:string; description:string; qualifications:string; skills:string[]; explore:string; reasons:string[]}
 export type Task = {id:string; title:string; week:number; detail:string; minutes:number; notes:string; done:boolean; resource:{title:string;url:string}}
-export type Roadmap = {id:string; role:string; weeks:number; minutes:number; style:string; tasks:Task[]}
+export type Roadmap = {id:string; role:string; weeks:number; minutes:number; style:string; days?:number|null; opportunity_id?:string|null; tasks:Task[]}
 export type Application = {id:string; opportunity_id:string; job:Job; status:string; notes:string; checklist:string[];
-  reminder_on:string|null; assessment_on:string|null; interview_on:string|null; needs_attention:boolean; history:{id:string; stage:string; created_at:string}[]}
+  reminder_on:string|null; assessment_on:string|null; interview_on:string|null; applied_on?:string|null; links?:string[]|null; needs_attention:boolean; history:{id:string; stage:string; created_at:string}[]}
 export type Reminder = {id:string; opportunity_id:string; title:string; company:string; due_on:string; reasons:string[]; read:boolean; key:string}
-export type Interview = {id:string; topic:string; questions:{prompt:string; concepts:string[]}[];
+export type Interview = {id:string; topic:string; questions:{prompt:string; concepts:string[]; ai?:boolean}[];
   answers:{answer:string; feedback:{covered:string[];missing:string[];explanation:string;follow_up:string;rubric:string}}[]}
 export type Persona = {id:string; name:string; role:string; description:string}
 export type Showcase = {resume:Resume; profile:Profile; job:Job; match:Match; plan:Roadmap; application:Application; interview:Interview; careers:Career[]}
@@ -76,21 +76,22 @@ export function useAction() {
   return {busy,message,error,run}
 }
 
-export type ChatConnection = {connected:boolean; model:string}
+export type ChatConnection = {connected:boolean; model:string; provider?:'deepseek'|'agentrouter'|null}
 export type ChatSource = {title:string; url:string; kind:string; date?:string}
 export type ChatMessage = {role:'user'|'assistant'; content:string; checks?:string[]; assumptions?:string[]; sources?:ChatSource[]}
 export type ChatJob = {job:Job; match:Match; saved:boolean; careers_url:string|null}
 export type ChatResults = {items:ChatJob[];total:number;next:number|null}
-export type ChatSession = {messages:ChatMessage[];searched:boolean;results:ChatResults;selected:string|null;filters:Record<string,unknown>}
+export type ChatPending = {id:string;job_id:string;title:string;fields:{status:string;applied_on?:string;assessment_on?:string;interview_on?:string}}
+export type ChatSession = {messages:ChatMessage[];searched:boolean;results:ChatResults;selected:string|null;filters:Record<string,unknown>;pending?:ChatPending|null}
 type ChatEvent = {type:'progress'; label:string} | {type:'delta';text:string} |
   ({type:'done'} & Omit<ChatSession,'results'> & {results:ChatResults|null}) | {type:'error';detail:string;status:number}
 
 export class ChatError extends Error {
   constructor(message:string, readonly status:number) { super(message) }
 }
-export async function streamChat(message:string, jobId:string|null, receive:(event:ChatEvent)=>void, signal:AbortSignal) {
+export async function streamChat(message:string, jobId:string|null, receive:(event:ChatEvent)=>void, signal:AbortSignal, confirm?:"approve"|"cancel", confirmationId?:string) {
   const response = await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({message,job_id:jobId}),signal})
+    body:JSON.stringify({message,job_id:jobId,confirm,confirmation_id:confirmationId}),signal})
   if (!response.ok) {
     const data = await response.json().catch(()=>null)
     throw new ChatError(typeof data?.detail==='string'?data.detail:'Chat could not start. Try again.',response.status)

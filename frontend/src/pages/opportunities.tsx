@@ -59,7 +59,7 @@ export function JobDetail() {
       <Surface className="job-detail-hero"><ListingMark company={listing.company}/><PageTitle title={listing.title} description={listing.company+' · '+(listing.location||'Location not specified')}/>
         <div className="tag-row">{listing.demo&&<Badge variant="outline">Synthetic demo listing</Badge>}<Badge variant="secondary">{listing.employment||'Employment not specified'}</Badge><Badge variant="outline">{listing.status}</Badge></div>
         <div className="actions">
-          {listing.url&&listing.status==='active'&&<Button render={<a href={listing.url} target="_blank" rel="noreferrer">Open original application <ArrowUpRight size={16}/></a>}/>}
+          {(listing.apply_url||listing.url)&&listing.status==='active'&&<Button render={<a href={listing.apply_url||listing.url||undefined} target="_blank" rel="noreferrer">Open original application <ArrowUpRight size={16}/></a>}/>}
           <Button variant="outline" render={<Link to="/workspace" state={{draft:"Can I apply for this job?",jobId:listing.id}}>Ask AI about this job</Link>}/>
           {tracked?<ActionLink quiet to={'/workspace/applications?job='+listing.id}><Check size={16}/> {tracked.status} · View tracker</ActionLink>:<Button variant="outline" disabled={action.busy||apps.loading} onClick={()=>void action.run(async()=>{await send('/applications/'+id,'PUT',{});apps.reload()},'Opportunity saved.')}><Bookmark size={16}/> Save opportunity</Button>}
         </div><Feedback error={action.error} message={action.message}/>

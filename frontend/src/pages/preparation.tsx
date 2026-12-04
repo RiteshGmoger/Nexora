@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 
 const options = [['programming','Programming'],['building','Building products'],['math','Mathematics'],['data','Working with data'],['research','Research'],['systems','Operating systems'],['finance','Finance'],['logic','Logic problems'],['security','Defensive security']]
-export const roles = Object.entries({'software':'Software engineering','quant-dev':'Quantitative development','quant-research':'Quantitative research','data':'Data science','ml':'AI and machine learning','security':'Cybersecurity','cloud':'Cloud engineering','fintech':'Financial technology','research':'Research and development'})
+export const roles = Object.entries({'software':'Software engineering','backend':'Backend development','quant-dev':'Quantitative development','quant-research':'Quantitative research','data':'Data science','ml':'AI and machine learning','security':'Cybersecurity','cloud':'Cloud engineering','fintech':'Financial technology','research':'Research and development'})
 export function CareerPage() {
   const profile = useData<ProfileRecord>('/profile')
   const [interests,setInterests] = useState<string[]>([])
@@ -49,7 +49,7 @@ export function GapPage() {
   return <div className="stack"><PageTitle title="What skills am I missing?" description="Turn the role’s requirements into a short list of evidence to build."/>
     <Surface className="gap-controls"><div className="title-icon"><span className="feature-icon mint"><Target size={20}/></span><div><h2>{job?'Selected opportunity':'Compare role requirements'}</h2><p>{job?'The skills below come from the linked opportunity.':'Choose a role to compare it with your confirmed profile.'}</p></div></div><RoleSelect value={role} onChange={setChosen}/></Surface>
     <Wait loading={results.loading} error={results.error} retry={results.reload}>{results.data&&<><Surface><SectionTitle title="Evidence breakdown"/><EvidenceRows items={results.data.evidence}/></Surface>
-      <Surface><SectionTitle title="What to practice" action={<ActionLink to={'/workspace/roadmap?role='+role+(job?'&job='+job:'')}>Build a roadmap <ArrowRight size={15}/></ActionLink>}/>{results.data.practice.length?results.data.practice.map(item=><div className="evidence-row" key={item.skill}><div><strong>{item.skill}</strong><small>{item.task}</small></div></div>):<p className="muted">There are no additional priorities in this comparison. Use a roadmap to strengthen your existing evidence.</p>}</Surface></>}</Wait>
+      <Surface><SectionTitle title="What to practice" action={<ActionLink to={'/workspace/roadmap?role='+role+(job?'&job='+job:'')}>Build a study plan <ArrowRight size={15}/></ActionLink>}/>{results.data.practice.length?results.data.practice.map(item=><div className="evidence-row" key={item.skill}><div><strong>{item.skill}</strong><small>{item.task}</small></div></div>):<p className="muted">There are no additional priorities in this comparison. Use a roadmap to strengthen your existing evidence.</p>}</Surface></>}</Wait>
   </div>
 }
 
@@ -65,6 +65,7 @@ function TaskRow({task,onChange}:{task:Task;onChange:(task:Task)=>void}) {
 
 export function RoadmapPage() {
   const query=new URLSearchParams(useLocation().search)
+  const navigate=useNavigate()
   const plans=useData<Roadmap[]>('/roadmaps')
   const profile=useData<ProfileRecord>('/profile')
   const [created,setCreated]=useState<Roadmap|null>(null)
@@ -74,7 +75,8 @@ export function RoadmapPage() {
   const [style,setStyle]=useState('')
   const [edit,setEdit]=useState(Boolean(query.get('role')))
   const action=useAction()
-  const current=created||plans.data?.[0]||null
+  const planId=query.get('plan')
+  const current=(created&&(!planId||created.id===planId)?created:null)??plans.data?.find(plan=>plan.id===planId)??plans.data?.[0]??null
   const role=chosen||current?.role||profile.data?.data.target||'software'
   const timeline=weeks??current?.weeks??4
   const availability=minutes??current?.minutes??30
@@ -83,8 +85,8 @@ export function RoadmapPage() {
   const groups=current?.tasks.reduce<Record<number,Task[]>>((map,task)=>({...map,[task.week]:[...(map[task.week]||[]),task]}),{})
   function build(regenerate:boolean) {
     void action.run(async()=>{
-      const plan=await send<Roadmap>('/roadmaps'+(regenerate&&current?'/'+current.id:''),regenerate?'PUT':'POST',{role,weeks:timeline,minutes:availability,style:method,opportunity_id:query.get('job')})
-      setCreated(plan);setEdit(false)
+      const plan=await send<Roadmap>('/roadmaps'+(regenerate&&current?'/'+current.id:''),regenerate?'PUT':'POST',{role,weeks:timeline,minutes:availability,style:method,...(query.get('job')?{opportunity_id:query.get('job')}:{})})
+      setCreated(plan);setEdit(false);plans.reload();navigate('/workspace/roadmap?plan='+plan.id,{replace:true})
     },regenerate?'Roadmap updated.':'Roadmap created.')
   }
   return <div className="stack"><PageTitle title="My preparation plan" description="A practical plan built from your target role, evidence and available time." action={current&&!edit&&<Button variant="outline" onClick={()=>{setEdit(true);setChosen(current.role)}}><Plus size={15}/> Adjust schedule</Button>}/>
@@ -95,7 +97,13 @@ export function RoadmapPage() {
           <label>Minutes per weekday<Input type="number" min={10} max={240} value={availability} onChange={event=>setMinutes(event.target.valueAsNumber||0)} required/></label><label>Learning style<select value={method} onChange={event=>setStyle(event.target.value)}><option value="hands-on">Hands-on</option><option value="reading">Read, then practice</option></select></label></div>
           <div className="actions"><Button type="submit" disabled={action.busy}><Busy busy={action.busy}>{current&&!query.get('job')?'Regenerate roadmap':'Generate roadmap'} <ArrowRight size={16}/></Busy></Button>{current&&<Button type="button" variant="outline" onClick={()=>setEdit(false)}>Cancel</Button>}</div></form>
       </Surface>}
-      {current&&<><Surface className="roadmap-summary"><div><h2>{roles.find(([key])=>key===current.role)?.[1]}</h2><p>{current.weeks} weeks · {current.minutes} min per weekday · {done} / {current.tasks.length} tasks complete</p></div><progress value={done} max={current.tasks.length} aria-label="Roadmap completion"/></Surface>
+      {current&&<><Surface className="roadmap-summary">
+        {plans.data.length>1&&<label>Saved study plans<select aria-label="Saved study plans" value={current.id} onChange={event=>{
+          setCreated(null);setChosen('');setWeeks(null);setMinutes(null);setStyle('');setEdit(false)
+          navigate('/workspace/roadmap?plan='+event.target.value)
+        }}>
+          {plans.data.map(plan=><option key={plan.id} value={plan.id}>{roles.find(([id])=>id===plan.role)?.[1]||plan.role} · {plan.days??plan.weeks*7} days · {plan.tasks.filter(task=>task.done).length}/{plan.tasks.length} done</option>)}
+        </select></label>}<div><h2>{roles.find(([key])=>key===current.role)?.[1]}</h2><p>{current.days?current.days+" days":current.weeks+" weeks"} · {current.minutes} min per weekday · {done} / {current.tasks.length} tasks complete</p></div><progress value={done} max={current.tasks.length} aria-label="Roadmap completion"/></Surface>
         {Object.entries(groups||{}).map(([week,tasks])=><div className="roadmap-week" key={week}><span className="week-mark">{week}</span><Surface><SectionTitle title={'Week '+week}/>{tasks.map(task=><TaskRow key={task.id} task={task} onChange={updated=>setCreated({...current,tasks:current.tasks.map(item=>item.id===updated.id?updated:item)})}/>)}</Surface></div>)}</>}
     </>}</Wait>
   </div>

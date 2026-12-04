@@ -17,6 +17,8 @@ def complete(key, messages, **_):
     text = json.loads(messages[-1]["content"])["message"].lower()
     if "which city" in text:
         return {"action": "ask", "question": "Which city should I search in?"}
+    if "i applied today" in text:
+        return {"action":"update_application","application_status":"Applied","date":json.loads(messages[-1]["content"])["today_ist"]}
     if "mumbai" in text:
         return {"action": "search", "filters": {"location": "Mumbai"}}
     return {"action": "search", "filters": {"company": "Cloudflare"}}

@@ -1,4 +1,5 @@
 """Server-side DeepSeek credentials and API transport."""
+from dataclasses import dataclass, field
 import json
 import os
 import stat
@@ -7,10 +8,27 @@ from tempfile import NamedTemporaryFile
 from time import sleep
 
 import httpx
+from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy.engine import make_url
 
 BASE = "https://api.deepseek.com"
 MODEL = "deepseek-v4-flash"
+ENDPOINTS = {"deepseek": BASE, "agentrouter": "https://agentrouter.org/v1"}
+
+
+@dataclass(frozen=True)
+class Credential:
+    key: str = field(repr=False)
+    provider: str = "deepseek"
+    model: str = MODEL
+
+    @property
+    def label(self):
+        return "AgentRouter" if self.provider == "agentrouter" else "DeepSeek"
+
+
+def credential(value):
+    return value if isinstance(value, Credential) else Credential(value)
 
 
 class ProviderError(Exception):
@@ -28,32 +46,63 @@ class KeyStore:
     def path(self, user_id):
         return self.directory / user_id
 
+    def cipher(self, create=False):
+        path = self.directory / ".encryption-key"
+        if create and not path.exists():
+            with NamedTemporaryFile(dir=self.directory) as temp:
+                temp.write(Fernet.generate_key())
+                temp.flush()
+                os.fsync(temp.fileno())
+                try:
+                    os.link(temp.name, path)
+                except FileExistsError:
+                    pass
+        with path.open("rb") as file:
+            if stat.S_IMODE(os.fstat(file.fileno()).st_mode) & 0o077:
+                raise ProviderError("The server's encryption key needs private permissions.", 503)
+            return Fernet(file.read(100))
+
     def get(self, user_id):
-        path = self.path(user_id)
         try:
-            with path.open() as file:
+            with self.path(user_id).open("rb") as file:
                 if stat.S_IMODE(os.fstat(file.fileno()).st_mode) & 0o077:
-                    raise ProviderError("The server's key file needs private permissions. Reconnect DeepSeek.", 503)
-                return file.read(257).strip()
+                    raise ProviderError("The server's key file needs private permissions. Reconnect AI.", 503)
+                value = file.read(4096).strip()
         except FileNotFoundError:
-            return ""
+            return None
         except OSError:
-            raise ProviderError("Nexora could not read the saved DeepSeek key.", 503) from None
+            raise ProviderError("Nexora could not read the saved AI key.", 503) from None
+        try:
+            if value.startswith(b"encrypted:"):
+                result = Credential(**json.loads(self.cipher().decrypt(value[10:])))
+                if result.provider not in ENDPOINTS:
+                    raise ValueError("Unknown provider")
+                return result
+            if value:
+                result = Credential(value.decode())
+                self.set(user_id, result)
+                return result
+            return None
+        except (InvalidToken, OSError, ValueError, TypeError):
+            raise ProviderError("The saved AI key could not be opened. Reconnect with your API key.", 503) from None
 
     def set(self, user_id, value):
+        item = credential(value)
         temp = None
         try:
             self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
             if stat.S_IMODE(self.directory.stat().st_mode) & 0o077:
                 raise ProviderError("The server's key folder needs private permissions.", 503)
-            with NamedTemporaryFile(mode="w", dir=self.directory, delete=False) as file:
+            payload = json.dumps({"key": item.key, "provider": item.provider, "model": item.model}).encode()
+            encrypted = self.cipher(create=True).encrypt(payload)
+            with NamedTemporaryFile(dir=self.directory, delete=False) as file:
                 temp = Path(file.name)
-                file.write(value)
+                file.write(b"encrypted:" + encrypted)
                 file.flush()
                 os.fsync(file.fileno())
             temp.replace(self.path(user_id))
-        except OSError:
-            raise ProviderError("Nexora could not save the DeepSeek key on this server.", 503) from None
+        except (ValueError, OSError):
+            raise ProviderError("Nexora could not save the AI key on this server.", 503) from None
         finally:
             if temp:
                 temp.unlink(missing_ok=True)
@@ -65,49 +114,72 @@ class KeyStore:
             raise ProviderError("Nexora could not remove the saved DeepSeek key.", 503) from None
 
 
-def provider_error(exc):
+def provider_error(exc, provider):
     code = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
     if code in {401, 403}:
-        return ProviderError("DeepSeek rejected this key. Check it or connect a new key.", 422)
+        return ProviderError(f"{provider} rejected this key or client. Check your provider access and reconnect.", 422)
     if code == 402:
-        return ProviderError("Your DeepSeek account is out of credit. Add credit or change your key.", 402)
+        return ProviderError(f"Your {provider} account is out of credit. Add credit or change your key.", 402)
     if code == 429:
-        return ProviderError("DeepSeek is receiving too many requests. Try again shortly.", 429)
+        return ProviderError(f"{provider} is receiving too many requests. Try again shortly.", 429)
     if isinstance(exc, httpx.TimeoutException):
-        return ProviderError("DeepSeek took too long to reply. Try again.", 504)
-    return ProviderError("DeepSeek could not reply. Try again in a moment.")
+        return ProviderError(f"{provider} took too long to reply. Try again.", 504)
+    if code in {400, 404}:
+        return ProviderError(f"{provider} did not accept this model or request. Check model access in your account.", 422)
+    return ProviderError(f"{provider} could not reply. Try again in a moment.")
 
 
-def request_body(messages, max_tokens):
-    return {"model": MODEL, "messages": messages, "max_tokens": max_tokens,
-            "thinking": {"type": "disabled"}}
+def request_body(via, messages, max_tokens):
+    body = {"model": via.model, "messages": messages, "max_tokens": max_tokens}
+    if via.provider == "deepseek":
+        body["thinking"] = {"type": "disabled"}
+    return body
+
+
+def transport(via):
+    headers = {"Authorization": "Bearer " + via.key}
+    return ENDPOINTS[via.provider] + "/chat/completions", headers
+
+
+def json_content(content):
+    value = content.strip()
+    if value.startswith("```") and value.endswith("```"):
+        value = value.partition("\n")[2][:-3].strip()
+    parsed = json.loads(value)
+    if not isinstance(parsed, dict):
+        raise ValueError("Expected a JSON object")
+    return parsed
 
 
 def complete(key, messages, *, structured=False, max_tokens=900):
-    body = request_body(messages, max_tokens)
-    if structured:
+    via = credential(key)
+    endpoint, headers = transport(via)
+    body = request_body(via, messages, max_tokens)
+    if structured and via.provider == "deepseek":
         body["response_format"] = {"type": "json_object"}
     for attempt in range(2):
         try:
             with httpx.Client(timeout=httpx.Timeout(28, connect=6)) as client:
-                reply = client.post(BASE + "/chat/completions", headers={"Authorization": "Bearer " + key}, json=body)
+                reply = client.post(endpoint, headers=headers, json=body)
                 reply.raise_for_status()
             content = reply.json()["choices"][0]["message"]["content"]
             if not isinstance(content, str) or not content.strip():
                 raise ValueError("empty answer")
-            return json.loads(content) if structured else content
+            return json_content(content) if structured else content
         except (httpx.HTTPError, ValueError, KeyError, TypeError, IndexError) as exc:
-            failure = provider_error(exc)
-            if attempt or failure.status not in {502, 504} or max_tokens <= 8:
+            failure = provider_error(exc, via.label)
+            if attempt or failure.status not in {502, 504} or max_tokens <= 48:
                 raise failure from None
             sleep(.3)
 
 
 def stream(key, messages):
-    body = {**request_body(messages, 1400), "stream": True}
+    via = credential(key)
+    endpoint, headers = transport(via)
+    body = {**request_body(via, messages, 1400), "stream": True}
     try:
         with httpx.Client(timeout=httpx.Timeout(40, connect=6)) as client:
-            with client.stream("POST", BASE + "/chat/completions", headers={"Authorization": "Bearer " + key}, json=body) as reply:
+            with client.stream("POST", endpoint, headers=headers, json=body) as reply:
                 reply.raise_for_status()
                 for line in reply.iter_lines():
                     if not line.startswith("data:"):
@@ -121,8 +193,10 @@ def stream(key, messages):
                         yield content
         raise ValueError("incomplete stream")
     except (httpx.HTTPError, ValueError, KeyError, TypeError, IndexError) as exc:
-        raise provider_error(exc) from None
+        raise provider_error(exc, via.label) from None
 
 
 def test_connection(key):
-    complete(key, [{"role": "user", "content": "Reply OK."}], max_tokens=8)
+    reply = complete(key, [{"role": "user", "content": "Reply with only NEXORA_OK."}], max_tokens=32)
+    if "NEXORA_OK" not in reply:
+        raise ProviderError("The model replied, but the connection check did not match. Try again.")

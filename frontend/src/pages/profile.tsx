@@ -19,6 +19,7 @@ function ProfileForm({value,onSubmit,working,review}:{value:Profile;onSubmit:(p:
   const update = <K extends keyof Profile>(key:K,data:Profile[K])=>setDraft(previous=>({...previous,[key]:data}))
   return <form className="stack" onSubmit={event=>{event.preventDefault();onSubmit({...draft,skills:draft.skills.filter(item=>item.name.trim())})}}>
     <div className="form-grid">{basic.map(([key,label])=><label key={key}>{label}<Input value={draft[key]} onChange={event=>update(key,event.target.value)} maxLength={key==='name'?100:230} required={key==='name'}/></label>)}
+      <label>Preferred work arrangement<select value={draft.preferred_workplace??""} onChange={event=>update("preferred_workplace",event.target.value)}><option value="">Any arrangement</option><option>Remote</option><option>Hybrid</option><option>On-site</option></select></label>
       <label>Current year of study<Input type="number" min={1} max={12} value={draft.academic_year??''} onChange={event=>update('academic_year',event.target.value?Number(event.target.value):null)}/></label>
       <label>Expected graduation year<Input type="number" min={1950} max={2100} value={draft.graduation_year??''} onChange={event=>update('graduation_year',event.target.value?Number(event.target.value):null)}/></label>
       <label>Years of experience<Input type="number" min={0} max={80} step="0.5" value={draft.experience_years??''} onChange={event=>update('experience_years',event.target.value?Number(event.target.value):null)}/></label>
@@ -31,6 +32,7 @@ function ProfileForm({value,onSubmit,working,review}:{value:Profile;onSubmit:(p:
         {skill.name&&<small className="muted">{review?'Check this skill before saving':skill.resume_supported?'Extracted from resume · Confirmed by student':'Confirmed by student · Not independently verified'}</small>}
       </div>)}
     </div>
+    {!!draft.assessed_skills?.length&&<p className="muted">Passed a short skill check in Nexora: {draft.assessed_skills.join(", ")}.</p>}
     <details className="details" open={review||undefined}><summary>Projects, experience and preferences</summary><div className="form-grid">
       {extra.map(([key,label])=><label key={key}>{label}<textarea rows={2} defaultValue={draft[key].join(['interests','industries'].includes(key)?', ':'\n')} onChange={event=>update(key,['interests','industries'].includes(key)?tags(event.target.value):lines(event.target.value))}/></label>)}
     </div></details>

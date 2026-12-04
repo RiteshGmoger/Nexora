@@ -1,3 +1,4 @@
+import httpx
 from pathlib import Path
 import json
 import shutil
@@ -120,3 +121,89 @@ def test_local_and_optional_ai_resume_review(tmp_path, monkeypatch):
         assert not client.get("/api/profile").json()["onboarding_done"]
         assert client.post(f"/api/resumes/{docx['id']}/confirm", json=result["draft"]).is_success
         assert client.get("/api/profile").json()["data"]["degree"] == "BCA"
+
+
+def test_application_confirmation_assessment_and_mock_interview(tmp_path, monkeypatch):
+    settings = Settings(database_url=f"sqlite:///{tmp_path / 'app.sqlite3'}", boards="example=Example",
+                        lever_boards="", ashby_boards="")
+    monkeypatch.setattr(deepseek, "test_connection", lambda key: None)
+
+    def complete(key, messages, **_):
+        payload = json.loads(messages[-1]["content"])
+        if "message" not in payload:
+            return {"feedback": "A set stores distinct values." if payload["answer"] else "",
+                    "question": "" if payload["last"] else "How does a Python set work?"}
+        options = {
+            "Find Python internships": {"action": "search", "filters": {"location":"worldwide", "employment":"Internship"}},
+            "I applied today": {"action": "update_application", "references": [1], "application_status":"Applied", "date":str(ist_today())},
+            "Prepare me in 30 days": {"action":"plan", "references":[1], "days":30, "minutes":25, "career_id":"software"},
+            "Check Python": {"action":"assess_skill", "interview_topic":"Python"},
+            "Mock interview": {"action":"mock_interview", "interview_topic":"Python"},
+        }
+        return options[payload["message"]]
+
+    monkeypatch.setattr(deepseek, "complete", complete)
+    monkeypatch.setattr(deepseek, "stream", lambda key, messages: iter(["Here are the listings."]))
+    with TestClient(create_app(settings)) as client:
+        register(client)
+        assert client.put("/api/chat/connection", json={"key":"fixture-key-only"}).is_success
+        with Session(make_engine(settings.database_url)) as db:
+            sources.refresh(db, settings.boards, fetch=lambda _: [posting()])
+
+        def say(message, **payload):
+            response = client.post("/api/chat", json={"message":message, **payload})
+            assert response.is_success, response.text
+            return json.loads(response.text.splitlines()[-1])
+
+        first = say("Find Python internships")
+        assert first["results"]["total"] == 1
+        staged = say("I applied today")
+        assert staged["pending"]["fields"]["status"] == "Applied"
+        assert client.get("/api/applications").json() == []
+        stale = say("Confirm", confirm="approve", confirmation_id="0"*32)
+        assert stale["status"] == 409
+        accepted = say("Confirm", confirm="approve", confirmation_id=staged["pending"]["id"])
+        assert accepted["pending"] is None
+        assert client.get("/api/applications").json()[0]["applied_on"] == str(ist_today())
+        assert "30-day" in say("Prepare me in 30 days")["messages"][-1]["content"]
+        assert client.get("/api/roadmaps").json()[0]["days"] == 30
+        say("Check Python")
+        assert say("2")["messages"][-1]["content"].startswith("Correct")
+        assert client.get("/api/profile").json()["data"]["assessed_skills"] == ["python"]
+        assert any("Assessment follow-up" in task["detail"] for task in client.get("/api/roadmaps").json()[0]["tasks"])
+        assert "AI-generated" in say("Mock interview")["messages"][-1]["content"]
+        for _ in range(3):
+            say("It stores distinct values.")
+        [session] = client.get("/api/interviews").json()
+        assert len(session["answers"]) == 3 and session["questions"][0]["ai"]
+
+
+def test_agentrouter_encryption_and_transport(tmp_path, monkeypatch):
+    settings = Settings(database_url=f"sqlite:///{tmp_path / 'app.sqlite3'}")
+    calls = []
+
+    def handler(request):
+        payload = json.loads(request.content)
+        calls.append(request.url.path)
+        assert request.url.host == "agentrouter.org"
+        assert "thinking" not in payload and "response_format" not in payload
+        if payload.get("stream"):
+            return httpx.Response(200, content='data: {"choices":[{"delta":{"content":"Hello"}}]}\n\ndata: [DONE]\n\n')
+        value = "NEXORA_OK" if "NEXORA_OK" in payload["messages"][-1]["content"] else '{"ok":true}'
+        return httpx.Response(200, json={"choices":[{"message":{"content":value}}]})
+
+    factory = httpx.Client
+    monkeypatch.setattr(deepseek.httpx, "Client", lambda **kwargs: factory(transport=httpx.MockTransport(handler), **kwargs))
+    with TestClient(create_app(settings)) as client:
+        user = register(client).json()["id"]
+        secret = "agentrouter-fixture-key"
+        response = client.put("/api/chat/connection", json={"provider":"agentrouter","key":secret})
+        assert response.json()["provider"] == "agentrouter"
+        assert secret not in response.text
+        path = tmp_path / "deepseek-keys" / user
+        assert path.read_bytes().startswith(b"encrypted:")
+        assert secret.encode() not in path.read_bytes()
+        key = deepseek.KeyStore(settings).get(user)
+        assert key.key == secret
+        assert list(deepseek.stream(key,[{"role":"user","content":"Hi"}])) == ["Hello"]
+        assert calls == ["/v1/chat/completions"] * 3

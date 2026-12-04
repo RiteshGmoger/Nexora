@@ -174,7 +174,6 @@
 .hero-eyebrow,.process-strip,.feature-tile,.workflow-mini,.final-cta,.stage-list {background:var(--soft);border-color:var(--line);box-shadow:none}
 .hero-visual {min-height:340px}
 .hero-stage {background:#edf2ed;border-color:var(--line);box-shadow:none}
-.hero-stage::before,.hero-stage::after,.hero-halo,.hero-prism,.hero-orb-offset,.stage-guides,.stage-dot {display:none}
 .floating-card {background:#fff;color:var(--ink);border-color:var(--line);box-shadow:0 8px 24px #18291b12;backdrop-filter:none}
 .floating-card strong,.floating-card small,.visual-caption,.feature-tile,.workflow-mini,.final-cta {color:var(--ink)}
 .float-icon,.feature-tile>svg,.workflow-mini>svg,.final-cta>svg,.section-kicker {color:var(--theme-color);background:none}
@@ -194,3 +193,7 @@
   .chat-job-heading {grid-template-columns:auto minmax(0,1fr)}
   .chat-job-heading [data-slot=button] {grid-column:2;justify-self:start}
 }
+
+.ai-setup .provider-choice {width:auto;max-width:100%;flex-shrink:0}
+
+.chat-job-details h4 {margin:0;font-weight:650;font-size:.86rem}

@@ -80,6 +80,12 @@ class Opportunity(Base):
     source_id: Mapped[str] = mapped_column(ForeignKey("sources.id"), index=True)
     external_id: Mapped[str] = mapped_column(String(100))
     url_key: Mapped[str] = mapped_column(String(64), index=True)
+    apply_url: Mapped[str | None] = mapped_column(Text)
+    country: Mapped[str | None] = mapped_column(String(60))
+    currency: Mapped[str | None] = mapped_column(String(8))
+    first_seen: Mapped[datetime | None] = mapped_column(DateTime)
+    link_checked_at: Mapped[datetime | None] = mapped_column(DateTime)
+    link_status: Mapped[str | None] = mapped_column(String(20))
     title: Mapped[str] = mapped_column(String(230))
     company: Mapped[str] = mapped_column(String(160))
     url: Mapped[str | None] = mapped_column(Text)
@@ -114,6 +120,8 @@ class Roadmap(Base):
     weeks: Mapped[int]
     minutes: Mapped[int]
     style: Mapped[str] = mapped_column(String(30))
+    opportunity_id: Mapped[str | None] = mapped_column(String(36))
+    days: Mapped[int | None]
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
 
@@ -144,6 +152,8 @@ class Application(Base):
     reminder_on: Mapped[str | None] = mapped_column(String(10))
     assessment_on: Mapped[str | None] = mapped_column(String(10))
     interview_on: Mapped[str | None] = mapped_column(String(10))
+    applied_on: Mapped[str | None] = mapped_column(String(10))
+    links: Mapped[list | None] = mapped_column(JSON)
     reminder_read_key: Mapped[str | None] = mapped_column(String(64))
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 

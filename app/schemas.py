@@ -41,6 +41,7 @@ class ProfileData(BaseModel):
     graduation_year: int | None = Field(None, ge=1950, le=2100)
     location: Short = ""
     preferred_location: Short = ""
+    preferred_workplace: Literal["", "Remote", "Hybrid", "On-site"] = ""
     interests: list[Short] = Field(default_factory=list, max_length=24)
     industries: list[Short] = Field(default_factory=list, max_length=24)
     employment: Short = ""
@@ -72,6 +73,7 @@ class PlanInput(BaseModel):
     minutes: int = Field(30, ge=10, le=240)
     style: Literal["hands-on", "reading"] = "hands-on"
     opportunity_id: Short | None = None
+    days: int | None = Field(None, ge=1, le=84)
 
 
 class TaskInput(BaseModel):
@@ -86,6 +88,16 @@ class ApplicationInput(BaseModel):
     reminder_on: date | None = None
     assessment_on: date | None = None
     interview_on: date | None = None
+    applied_on: date | None = None
+    links: list[Note] | None = Field(None, max_length=12)
+
+    @field_validator("links")
+    @classmethod
+    def link_format(cls, items):
+        from app.services.sources import safe_url
+        if items is not None and any(not safe_url(item) for item in items):
+            raise ValueError("Use full HTTPS links on separate lines.")
+        return items
 
 
 class ReminderRead(BaseModel):
@@ -109,12 +121,16 @@ class InterviewAnswer(BaseModel):
 
 
 class DeepSeekInput(BaseModel):
+    provider: Literal["deepseek", "agentrouter"] = "deepseek"
+    model: Literal["deepseek-v4-flash", "deepseek-v4.1-flash"] | None = None
     key: str = Field(min_length=10, max_length=256, pattern=r"^[A-Za-z0-9_-]+$")
 
 
 class ChatInput(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
     job_id: Short | None = None
+    confirm: Literal["approve", "cancel"] | None = None
+    confirmation_id: str | None = Field(None, pattern=r"^[a-f0-9]{32}$")
 
     @field_validator("message")
     @classmethod
@@ -140,7 +156,7 @@ class SearchFilters(BaseModel):
 
 
 class ChatIntent(BaseModel):
-    action: Literal["ask", "search", "career", "job", "compare", "prepare", "interview", "resume", "project", "plan", "applications", "save", "reminder", "evidence", "apply"]
+    action: Literal["ask", "search", "career", "job", "compare", "prepare", "interview", "resume", "project", "plan", "applications", "save", "reminder", "evidence", "apply", "update_application", "mock_interview", "assess_skill"]
     question: Short | None = None
     assumptions: list[Short] = Field(default_factory=list, max_length=8)
     filters: SearchFilters = Field(default_factory=SearchFilters)
@@ -149,5 +165,12 @@ class ChatIntent(BaseModel):
     company: Short | None = None
     role: Short | None = None
     career_id: Short | None = None
+    career_interests: list[Short] = Field(default_factory=list, max_length=12)
+    days: int | None = Field(None, ge=1, le=84)
+    minutes: int | None = Field(None, ge=10, le=240)
+    study_style: Literal["hands-on", "reading"] | None = None
+    difficulty: Literal["beginner", "intermediate", "advanced"] | None = None
+    application_status: Stages | None = None
+    interview_topic: Short | None = None
     reminder_date: date | None = Field(None, alias="date")
     reminder_type: Literal["follow-up", "assessment", "interview"] | None = None

@@ -1,8 +1,9 @@
 """Read-only Greenhouse endpoint adapter. Based on Freehire's public board contract."""
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
+import json
 import re
-from datetime import date
+from datetime import date, datetime, timedelta
 from html import unescape
 from html.parser import HTMLParser
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit
@@ -15,6 +16,9 @@ from app.db.models import Opportunity, Source, now
 from app.services.career import detected_skills
 
 BASE = "https://boards-api.greenhouse.io/v1/boards"
+ENDPOINTS = {"greenhouse": BASE, "lever": "https://api.lever.co/v0/postings",
+             "ashby": "https://api.ashbyhq.com/posting-api/job-board"}
+LABELS = {"greenhouse": "Greenhouse", "lever": "Lever", "ashby": "Ashby"}
 MAX_BOARD_BYTES = 16 * 1024 * 1024
 
 # Display labels for JobSpy's JobType vocabulary. Unknown source values retain their wording.
@@ -68,8 +72,8 @@ class Description(HTMLParser):
 
 def plain(value):
     parser = Description()
-    parser.feed(unescape(str(value or ""))[:60000])
-    return "\n".join(line.strip() for line in "".join(parser.parts).splitlines() if line.strip())[:16000]
+    parser.feed(unescape(str(value or ""))[:100000])
+    return "\n".join(line.strip() for line in "".join(parser.parts).splitlines() if line.strip())[:60000]
 
 
 def safe_url(value):
@@ -127,28 +131,46 @@ def configured_boards(raw):
             yield slug, label.strip()[:160]
 
 
+def targets_for(settings):
+    return list(dict.fromkeys((provider, slug, company)
+            for provider, raw in (("greenhouse", settings.boards), ("lever", settings.lever_boards), ("ashby", settings.ashby_boards))
+            for slug, company in configured_boards(raw)))
+
+
+def stale_targets(db, targets, minutes):
+    cutoff = now() - timedelta(minutes=max(1, minutes))
+    return [(provider, slug, company) for provider, slug, company in targets
+            if (source := db.get(Source, f"{provider}:{slug}")) is None or not source.last_attempt or source.last_attempt < cutoff]
+
+
 def fetch_board(url):
     error = None
+    if url.startswith(ENDPOINTS["lever"] + "/"):
+        params, object_key = {"mode": "json"}, None
+    elif url.startswith(ENDPOINTS["ashby"] + "/"):
+        params, object_key = {"includeCompensation": "true"}, "jobs"
+    else:
+        params, object_key = {"content": "true", "pay_transparency": "true"}, "jobs"
     for _ in range(2):
         try:
             with httpx.Client(timeout=5.0, follow_redirects=False) as client:
-                with client.stream("GET", url, params={"content": "true", "pay_transparency": "true"}) as response:
+                with client.stream("GET", url, params=params) as response:
                     response.raise_for_status()
                     data = bytearray()
                     for chunk in response.iter_bytes():
                         data.extend(chunk)
                         if len(data) > MAX_BOARD_BYTES:
                             raise ValueError("Board response exceeds size limit.")
-            import json
             body = json.loads(data)
-            if not isinstance(body, dict) or not isinstance(body.get("jobs"), list):
+            rows = body.get(object_key) if object_key and isinstance(body, dict) else body
+            if not isinstance(rows, list):
                 raise ValueError("Board response is missing a job list.")
-            return body["jobs"]
+            return rows
         except (httpx.RequestError, ValueError) as exc:
             error = exc
         except httpx.HTTPStatusError as exc:
             error = exc
-            if exc.response.status_code < 500:
+            if exc.response.status_code < 500 and exc.response.status_code != 429:
                 break
     if isinstance(error, ValueError):
         raise ValueError(str(error)) from error
@@ -200,46 +222,118 @@ def map_posting(job):
     workplace = workplace or workplace_label(location)
     departments = job.get("departments") or []
     category = next((str(d["name"])[:100] for d in departments if isinstance(d, dict) and d.get("name")), None)
-    salary = None
+    salary = currency = None
     for entry in (job.get("pay_input_ranges") or []):
         if isinstance(entry, dict) and all(entry.get(k) is not None for k in ("min_cents", "max_cents", "currency_type", "title")):
             if isinstance(entry["min_cents"], int) and isinstance(entry["max_cents"], int) and re.search(r"hour|annual|year|monthly|stipend", str(entry["title"]), re.I):
-                salary = f"{entry['currency_type']} {entry['min_cents'] / 100:,.2f} – {entry['max_cents'] / 100:,.2f} ({plain(entry['title'])})"
+                currency = str(entry["currency_type"])[:8]
+                salary = f"{currency} {entry['min_cents'] / 100:,.2f} – {entry['max_cents'] / 100:,.2f} ({plain(entry['title'])})"
                 break
     return dict(external_id=str(external)[:100], title=title.strip()[:230], url=url, url_key=url_key(url),
                 location=location, employment=employment, workplace=workplace, category=category,
-                description=text, requirements=requirements, salary=salary, deadline=deadline,
+                description=text, requirements=requirements, salary=salary, currency=currency, deadline=deadline,
                 published=job.get("first_published")[:30] if isinstance(job.get("first_published"), str) else None)
 
 
-def collect_board(slug, fetch):
-    endpoint = f"{BASE}/{quote(slug)}/jobs"
+def clipped(value, limit):
+    return (value.strip()[:limit] or None) if isinstance(value, str) else None
+
+
+def parse_timestamp(value):
+    if isinstance(value, str):
+        try:
+            return datetime.fromisoformat(value).isoformat()[:30]
+        except ValueError:
+            pass
+    return None
+
+
+def pay_range(currency, lower, upper, interval):
+    if (isinstance(currency, str) and re.fullmatch(r"[A-Z]{3}", currency)
+            and type(lower) in (float, int) and type(upper) in (float, int)
+            and 0 <= lower <= upper <= 10**10 and interval):
+        return f"{currency} {lower:,.2f} – {upper:,.2f} ({interval})", currency
+    return None, None
+
+
+def map_extra(provider, job):
+    if not isinstance(job, dict):
+        raise ValueError("Invalid job record.")
+    if provider == "lever":
+        extra = job.get("categories") or {}
+        locations = extra.get("allLocations") or [extra.get("location")]
+        sections = job.get("lists") or []
+        text = "\n".join(filter(None, [job.get("descriptionPlain"), *[
+            f"{item.get('text', '')}\n{plain(item.get('content'))}" for item in sections if isinstance(item, dict)
+        ], job.get("additionalPlain")]))
+        original, apply = safe_url(job.get("hostedUrl")), safe_url(job.get("applyUrl"))
+        reported = job.get("salaryRange") or {}
+        salary, currency = pay_range(reported.get("currency"), reported.get("min"), reported.get("max"), clipped(reported.get("interval"), 40))
+        title, external = clipped(job.get("text"), 230), job.get("id")
+        country, employment = clipped(job.get("country"), 60), extra.get("commitment")
+        category, published = extra.get("department") or extra.get("team"), None
+    else:
+        locations = [job.get("location"), *(place.get("location") for place in (job.get("secondaryLocations") or []) if isinstance(place, dict))]
+        address = (job.get("address") or {}).get("postalAddress") or {}
+        country, employment = clipped(address.get("addressCountry"), 60), job.get("employmentType")
+        text = job.get("descriptionPlain") or plain(job.get("descriptionHtml"))
+        original, apply = safe_url(job.get("jobUrl")), safe_url(job.get("applyUrl"))
+        title = clipped(job.get("title"), 230)
+        external = job.get("id") or (urlsplit(original).path.rstrip("/").split("/")[-1] if original else None)
+        category, published = job.get("department") or job.get("team"), parse_timestamp(job.get("publishedAt"))
+        compensation = job.get("compensation") or {}
+        salary, currency = clipped(compensation.get("scrapeableCompensationSalarySummary") or compensation.get("compensationTierSummary"), 400), None
+        currencies = {component["currencyCode"] for tier in compensation.get("compensationTiers", []) if isinstance(tier, dict)
+                      for component in tier.get("components", []) if isinstance(component, dict)
+                      and isinstance(component.get("currencyCode"), str) and re.fullmatch(r"[A-Z]{3}", component["currencyCode"])}
+        if len(currencies) == 1:
+            currency = currencies.pop()
+    if not all((external, title, original)):
+        raise ValueError("Job record lacks its required source fields.")
+    location = clipped("; ".join(dict.fromkeys(item for item in locations if isinstance(item, str) and item)), 230)
+    employment = employment_label(employment) if isinstance(employment, str) else None
+    if not employment and re.search(r"\bintern(?:ship)?\b", title, re.I):
+        employment = "Internship"
+    workplace = workplace_label(job.get("workplaceType"))
+    if not workplace and job.get("isRemote") is True:
+        workplace = "Remote"
+    return dict(external_id=str(external)[:100], title=title, url=original, apply_url=apply, url_key=url_key(original),
+                location=location, country=country, employment=employment, workplace=workplace or workplace_label(location),
+                category=clipped(category, 100), description=text[:60000], requirements=requirements_from_sections(text),
+                salary=salary, currency=currency, published=published, deadline=None)
+
+
+def collect_board(target, fetch):
+    provider, slug, _ = target
+    endpoint = f"{ENDPOINTS[provider]}/{quote(slug)}" + ("/jobs" if provider == "greenhouse" else "")
     try:
         raw = fetch(endpoint)
         if not isinstance(raw, list):
             raise ValueError("Board response is missing a job list.")
-        return endpoint, [map_posting(job) for job in raw], None
-    except (ValueError, TypeError) as exc:
+        mapped = [map_posting(job) if provider == "greenhouse" else map_extra(provider, job)
+                  for job in raw if not (provider == "ashby" and isinstance(job, dict) and job.get("isListed") is False)]
+        return endpoint, mapped, None
+    except (ValueError, TypeError, AttributeError) as exc:
         return endpoint, [], str(exc)
 
 
 def refresh(db, boards, fetch=fetch_board):
-    targets = list(configured_boards(boards))
+    targets = [("greenhouse", slug, label) for slug, label in configured_boards(boards)] if isinstance(boards, str) else list(boards)
     if not targets:
         return []
     with ThreadPoolExecutor(max_workers=min(5, len(targets))) as workers:
-        fetched = list(workers.map(lambda target: collect_board(target[0], fetch), targets))
+        fetched = list(workers.map(lambda target: collect_board(target, fetch), targets))
     results = []
-    for (slug, company), (endpoint, mapped, error) in zip(targets, fetched):
-        source_id = f"greenhouse:{slug}"
+    for (provider, slug, company), (endpoint, mapped, error) in zip(targets, fetched):
+        source_id = f"{provider}:{slug}"
         source = db.get(Source, source_id)
         if source is None:
-            source = Source(id=source_id, label=f"{company} · Greenhouse", url=endpoint)
+            source = Source(id=source_id, label=f"{company} · {LABELS[provider]}", url=endpoint)
             db.add(source)
         source.last_attempt = now()
         if error:
             source.error = error
-            results.append(dict(source=source.label, error=error, count=0))
+            results.append(dict(source=source.label, error=source.error, count=0))
             continue
         existing = list(db.scalars(select(Opportunity).where(Opportunity.source_id == source_id)))
         by_external = {row.external_id: row for row in existing}
@@ -250,12 +344,17 @@ def refresh(db, boards, fetch=fetch_board):
             if key in unique_urls or data["external_id"] in seen:
                 continue
             unique_urls.add(key)
-            row = by_url.get(key) or by_external.get(data["external_id"])
-            if row is None:
-                row = Opportunity(source_id=source_id, company=company)
-                db.add(row)
-            elif row.external_id != data["external_id"] and data["external_id"] in by_external:
+            row = by_external.get(data["external_id"])
+            same_url = by_url.get(key)
+            if same_url is not None and same_url is not row:
+                if row is None:
+                    seen.add(same_url.external_id)
                 continue
+            if row is None:
+                row = Opportunity(source_id=source_id, company=company, first_seen=source.last_attempt)
+                db.add(row)
+            if (row.apply_url or row.url) != (data.get("apply_url") or data["url"]):
+                row.link_checked_at = row.link_status = None
             for name, value in data.items():
                 setattr(row, name, value)
             row.verified_at = source.last_attempt

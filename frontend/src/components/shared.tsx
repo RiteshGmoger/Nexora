@@ -47,11 +47,13 @@ export function EvidenceRows({items}:{items:Evidence[]}) {
   if (!items.length) return <p className="muted">This listing has no skills Nexora could compare.</p>
   return <div className="evidence-list">{items.map(item=><div className="evidence-row" key={item.skill}><div><strong>{item.skill}</strong><small>{item.requirement} · {item.detail}</small></div><Badge variant="outline" className={item.state==='Demonstrated'?'positive':''}>{item.state==='Demonstrated'?'Student provided an example':item.state==='Declared'?'Student reported':item.state}</Badge></div>)}</div>
 }
-export function MatchView({value}:{value:Match}) {
+export function MatchView({value,sectioned=false}:{value:Match;sectioned?:boolean}) {
   return <div className="stack"><div className="match-summary"><div><span>Eligibility</span><strong>{value.eligibility}</strong></div><div><span>Skill compatibility</span><strong>{value.compatibility === null ? 'Not specified' : value.compatibility+'%'}</strong></div></div>
-    {value.compatibility!==null&&<p className="muted">Compatibility reflects the listing’s skill requirements and your profile evidence.</p>}
+    {value.compatibility!==null&&<p className="muted">Required skills count twice as much as preferred skills. A self-reported skill without an example receives half credit.</p>}
     {value.checks.map(c=><div className="evidence-row" key={c.label+c.detail}><div><strong>{c.label}</strong><small>{c.detail}</small></div><Badge variant="outline">{c.state}</Badge></div>)}
-    <EvidenceRows items={value.evidence}/>{value.reasons.map(reason=><p className="match-reason" key={reason}><Sparkles size={14}/>{reason}</p>)}</div>
+    {sectioned?<><h4>Required skills</h4><EvidenceRows items={value.evidence.filter(item=>item.requirement==='required')}/>
+      <h4>Preferred skills</h4><EvidenceRows items={value.evidence.filter(item=>item.requirement==='preferred')}/></>:<EvidenceRows items={value.evidence}/>}
+    {value.reasons.map(reason=><p className="match-reason" key={reason}><Sparkles size={14}/>{reason}</p>)}</div>
 }
 export function Busy({busy,children}:{busy:boolean;children:ReactNode}) {
   return <>{busy&&<LoaderCircle size={16} className="spin"/>}{children}</>

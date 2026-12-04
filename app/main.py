@@ -1,4 +1,5 @@
 """Student workspace HTTP API."""
+import asyncio
 from contextlib import asynccontextmanager
 from datetime import timedelta
 import hashlib
@@ -7,6 +8,8 @@ from pathlib import Path
 import secrets
 from threading import Lock
 from urllib.parse import quote
+
+import httpx
 
 from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
 from fastapi.exceptions import RequestValidationError
@@ -30,7 +33,7 @@ from app.schemas import (
     ProfileData, Register, ReminderRead, TaskInput,
 )
 from app.security import RateLimit, password_hash, password_matches, student_policy, token_digest
-from app.services import career, coaching, reminders, resumes, sources
+from app.services import career, coaching, link_checks, reminders, resumes, sources
 
 logger = logging.getLogger("nexora")
 
@@ -70,14 +73,35 @@ def create_app(settings=None):
     refresh_lock = Lock()
     dummy_hash = password_hash(secrets.token_urlsafe(24))
 
+    def refresh_if_stale():
+        with refresh_lock, Session(engine) as db:
+            stale = sources.stale_targets(db, sources.targets_for(settings), settings.background_refresh)
+            if stale:
+                db.rollback()
+                sources.refresh(db, stale)
+
+    async def refresh_loop():
+        while True:
+            try:
+                await asyncio.to_thread(refresh_if_stale)
+            except Exception:
+                logger.exception("Scheduled employer board refresh failed")
+            await asyncio.sleep(max(1, settings.background_refresh) * 60)
+
     @asynccontextmanager
     async def lifespan(_):
         migrate(engine)
         if settings.demo_enabled:
             with Session(engine) as db:
                 seed(db)
-        yield
-        engine.dispose()
+        worker = asyncio.create_task(refresh_loop()) if settings.background_refresh > 0 else None
+        try:
+            yield
+        finally:
+            if worker:
+                worker.cancel()
+                await asyncio.gather(worker, return_exceptions=True)
+            engine.dispose()
 
     api = FastAPI(title="Nexora CareerBridge", lifespan=lifespan)
     api.state.engine = engine
@@ -85,14 +109,18 @@ def create_app(settings=None):
     @api.exception_handler(RequestValidationError)
     async def validation_error(request, exc):
         if request.url.path == "/api/chat/connection":
-            return JSONResponse({"detail": "Enter a valid DeepSeek API key."}, status_code=422)
+            return JSONResponse({"detail": "Enter a valid provider and API key."}, status_code=422)
         return await request_validation_exception_handler(request, exc)
 
     @api.middleware("http")
     async def boundary(request, call_next):
         if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
             origin = request.headers.get("origin")
-            local_aliases = {"http://127.0.0.1:5173", "http://localhost:5173"} if settings.public_origin in {"http://localhost:5173", "http://127.0.0.1:5173"} else set()
+            local_aliases = set()
+            if settings.public_origin.startswith(("http://localhost:", "http://127.0.0.1:")):
+                port = settings.public_origin.rsplit(":", 1)[-1]
+                if port.isdecimal():
+                    local_aliases = {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}
             if origin and origin not in {settings.public_origin, *local_aliases}:
                 return JSONResponse({"detail": "This request must come from the Nexora site."}, status_code=403)
             limit = request.headers.get("content-length")
@@ -252,6 +280,8 @@ def create_app(settings=None):
             evidence.update(item["name"].casefold() for item in resume.extracted.get("skills", []))
         for item in data["skills"]:
             item["resume_supported"] = item["name"].casefold() in evidence
+        if profile.data.get("assessed_skills"):
+            data["assessed_skills"] = profile.data["assessed_skills"]
         return data
 
     @api.put("/api/profile")
@@ -375,7 +405,7 @@ def create_app(settings=None):
             def rank(item):
                 job, _ = item
                 result = career.assess(profile, job.requirements, location=job.location,
-                    employment=job.employment, deadline=job.deadline, status=sources.status_of(job))
+                    employment=job.employment, workplace=job.workplace, deadline=job.deadline, status=sources.status_of(job))
                 eligibility = {"Listed requirements met": 0, "Needs verification": 1, "Requirements unmet": 2, "Listing closed": 3}
                 compatibility = result["compatibility"]
                 return (eligibility[result["eligibility"]], -(compatibility if compatibility is not None else -1), job.title, job.id)
@@ -407,13 +437,34 @@ def create_app(settings=None):
         if not refresh_rate.allow("catalogue", 1):
             raise HTTPException(429, "The source was checked recently. Try again in a minute.")
         with refresh_lock:
-            results = sources.refresh(db, settings.boards)
+            results = sources.refresh(db, sources.targets_for(settings))
         return results
+
+    @api.post("/api/jobs/{key}/check-link")
+    def check_job_link(key: str, db: Session = Db, user: User = Student):
+        job, source = visible_job(db, key, user)
+        if source.demo:
+            raise HTTPException(422, "This is a demo listing.")
+        if job.link_checked_at and job.link_checked_at > now() - timedelta(minutes=15):
+            return job_dict(job, source)
+        if not refresh_rate.allow("link:" + user.id, 8):
+            raise HTTPException(429, "You've checked several links. Try again in a minute.")
+        url = job.apply_url or job.url
+        if not url:
+            raise HTTPException(422, "The employer did not publish a link.")
+        db.rollback()
+        with httpx.Client(timeout=httpx.Timeout(8, connect=5), headers={"User-Agent": "Mozilla/5.0 (compatible; NexoraJobLinkCheck/1.0)"}) as client:
+            status, _ = link_checks.check(url, client)
+        db.refresh(job)
+        if (job.apply_url or job.url) == url:
+            job.link_checked_at, job.link_status = now(), status
+            db.commit()
+        return job_dict(job, source)
 
     @api.post("/api/jobs/{key}/match")
     def match_job(key: str, db: Session = Db, user: User = Student):
         job, _ = visible_job(db, key, user)
-        result = career.assess(profile_of(db, user).data, job.requirements, location=job.location, employment=job.employment,
+        result = career.assess(profile_of(db, user).data, job.requirements, location=job.location, employment=job.employment, workplace=job.workplace,
             deadline=job.deadline, status=sources.status_of(job))
         assessment = db.scalar(select(Assessment).where(Assessment.user_id == user.id, Assessment.opportunity_id == key))
         if assessment is None:
@@ -432,14 +483,20 @@ def create_app(settings=None):
     def plans(db: Session = Db, user: User = Student):
         return [plan_dict(db, plan) for plan in db.scalars(select(Roadmap).where(Roadmap.user_id == user.id).order_by(Roadmap.updated_at.desc()))]
 
-    def fill_plan(db, plan, input, user):
+    def fill_plan(db, plan, input, user, *, commit=True, difficulty=None):
         selected_role(input.role)
-        requirements = visible_job(db, input.opportunity_id, user)[0].requirements if input.opportunity_id else None
-        plan.role, plan.weeks, plan.minutes, plan.style = input.role, input.weeks, input.minutes, input.style
+        job_id = input.opportunity_id if "opportunity_id" in input.model_fields_set else plan.opportunity_id
+        requirements = visible_job(db, job_id, user)[0].requirements if job_id else None
+        days = input.days or (plan.days if plan.weeks == input.weeks else None) or input.weeks * 7
+        weeks = (days + 6) // 7
+        if weeks > 12:
+            raise HTTPException(422, "Choose a study plan up to 84 days.")
+        plan.opportunity_id, plan.days = job_id, days
+        plan.role, plan.weeks, plan.minutes, plan.style = input.role, weeks, input.minutes, input.style
         plan.updated_at = now()
         db.flush()
         existing = {row.task_key: row for row in db.scalars(select(Task).where(Task.roadmap_id == plan.id))}
-        for item in career.plan_tasks(input.role, profile_of(db, user).data, input.weeks, input.minutes, input.style, requirements):
+        for item in career.plan_tasks(input.role, profile_of(db, user).data, weeks, input.minutes, input.style, requirements, difficulty=difficulty):
             key = item["task_key"]
             row = existing.pop(key, None)
             if row:
@@ -453,14 +510,19 @@ def create_app(settings=None):
             else:
                 db.delete(row)
         audit(db, user, "roadmap.generated", {"role": input.role})
-        db.commit()
+        db.flush()
+        if commit:
+            db.commit()
         return plan_dict(db, plan)
 
     @api.post("/api/roadmaps", status_code=201)
     def create_plan(input: PlanInput, db: Session = Db, user: User = Student):
+        return create_study_plan(input, db, user)
+
+    def create_study_plan(input, db, user, *, commit=True, difficulty=None):
         plan = Roadmap(user_id=user.id)
         db.add(plan)
-        return fill_plan(db, plan, input, user)
+        return fill_plan(db, plan, input, user, commit=commit, difficulty=difficulty)
 
     @api.put("/api/roadmaps/{key}")
     def regenerate(key: str, input: PlanInput, db: Session = Db, user: User = Student):
@@ -501,14 +563,19 @@ def create_app(settings=None):
 
     @api.put("/api/applications/{job_key}")
     def write_application(job_key: str, input: ApplicationInput, db: Session = Db, user: User = Student):
+        return track_application(job_key, input, db, user)
+
+    def track_application(job_key, input, db, user, *, commit=True):
         job, _ = visible_job(db, job_key, user)
         existing = db.scalar(select(Application).where(Application.opportunity_id == job_key, Application.user_id == user.id))
         row = existing or Application(user_id=user.id, opportunity_id=job_key)
         if not existing:
             db.add(row)
         old_stage = row.status
+        if input.applied_on and input.applied_on > ist_today():
+            raise HTTPException(422, "The date you applied cannot be in the future.")
         for name, value in input.model_dump(mode="json", exclude_unset=True).items():
-            if value is not None or name in {"reminder_on", "assessment_on", "interview_on"}:
+            if value is not None or name in {"reminder_on", "assessment_on", "interview_on", "applied_on", "links"}:
                 setattr(row, name, value)
         row.status = row.status or "Saved"
         if set(input.model_fields_set) & {"reminder_on", "assessment_on", "interview_on", "status"}:
@@ -521,7 +588,8 @@ def create_app(settings=None):
             if row.status != old_stage:
                 db.add(ApplicationEvent(application_id=row.id, stage=row.status))
                 audit(db, user, "application.stage_changed", {"opportunity": job_key, "stage": row.status})
-            db.commit()
+            if commit:
+                db.commit()
         except IntegrityError as exc:
             db.rollback()
             raise HTTPException(409, "This application changed in another request. Refresh and try again.") from exc
@@ -545,6 +613,8 @@ def create_app(settings=None):
             return record(row, "user_id")
         if input.index != len(row.answers) or input.index >= len(row.questions):
             raise HTTPException(409, "Reload your practice session and try again.")
+        if row.questions[0].get("ai"):
+            raise HTTPException(409, "Continue this AI mock interview in chat.")
         feedback = coaching.feedback(input.answer, row.questions[input.index])
         row.answers = [*row.answers, dict(answer=input.answer, feedback=feedback)]
         if input.index == 0 and len(row.questions) == 1:
@@ -583,8 +653,8 @@ def create_app(settings=None):
         return {"ok": True}
 
     install_chat(api, engine=engine, settings=settings, Db=Db, Student=Student, profile_of=profile_of,
-                 visible_job=visible_job, job_dict=job_dict, owned=owned, write_application=write_application,
-                 create_plan=create_plan, refresh_lock=refresh_lock)
+                 visible_job=visible_job, job_dict=job_dict, owned=owned, write_application=track_application,
+                 create_plan=create_study_plan, refresh_lock=refresh_lock)
     return api
 
 

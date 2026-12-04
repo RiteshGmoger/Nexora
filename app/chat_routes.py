@@ -1,6 +1,8 @@
 """Private chat, DeepSeek setup, and catalogue pagination routes."""
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 import json
+from zoneinfo import ZoneInfo
+from uuid import uuid4
 
 from fastapi import HTTPException, Query
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -9,16 +11,19 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.dates import ist_today
-from app.db.models import Application, ChatWorkspace, Resume, Source, now
-from app.schemas import ApplicationInput, ChatInput, DeepSeekInput, PlanInput, ProfileData
+from app.db.models import Application, Audit, ChatWorkspace, Interview, Resume, Roadmap, Source, Task, now
+from app.schemas import ApplicationInput, ChatInput, ChatIntent, DeepSeekInput, PlanInput, ProfileData
 from app.security import RateLimit
-from app.services import career, chat, deepseek, public_research, resumes, sources
+from app.services import career, chat, deepseek, practice, public_research, resumes, sources
 
 PAGE_SIZE = 12
 CAREERS_PAGES = {"Cloudflare": "https://www.cloudflare.com/careers/", "Figma": "https://www.figma.com/careers/",
                  "Jane Street": "https://www.janestreet.com/join-jane-street/", "Groww": "https://groww.in/careers",
                  "Rubrik": "https://www.rubrik.com/company/careers", "Tower Research Capital": "https://www.tower-research.com/careers/",
-                 "Stripe": "https://stripe.com/jobs"}
+                 "Stripe": "https://stripe.com/jobs", "Spotify": "https://www.lifeatspotify.com/jobs",
+                 "Zoox": "https://zoox.com/careers/", "Palantir": "https://www.palantir.com/careers/",
+                 "Notion": "https://www.notion.com/careers"}
+INTERVIEW_GUIDES = {"jane street": "https://www.janestreet.com/join-jane-street/interviewing/"}
 
 
 def event(kind, **data):
@@ -36,31 +41,41 @@ def install(api, *, engine, settings, Db, Student, profile_of, visible_job, job_
 
     @api.get("/api/chat/connection")
     def connection(user=Student):
-        return {"connected": bool(keys.get(user.id)), "model": deepseek.MODEL}
+        item = keys.get(user.id)
+        return {"connected": bool(item), "model": item.model if item else deepseek.MODEL,
+                "provider": item.provider if item else None}
 
     @api.put("/api/chat/connection")
     def connect(input: DeepSeekInput, user=Student):
         if not rate.allow("key:" + user.id, 6):
             raise HTTPException(429, "Too many connection attempts. Try again in a minute.")
-        deepseek.test_connection(input.key)
-        keys.set(user.id, input.key)
+        model = (input.model or settings.agentrouter_model) if input.provider == "agentrouter" else deepseek.MODEL
+        item = deepseek.Credential(input.key, input.provider, model)
+        key = item if item.provider == "agentrouter" else item.key
+        deepseek.test_connection(key)
+        if item.provider == "agentrouter":
+            proof = deepseek.complete(key, [chat.pack_message("system", "Return a JSON object with a boolean field named ok."),
+                                           chat.pack_message("user", 'Return {"ok":true} as JSON.')], structured=True, max_tokens=48)
+            if proof.get("ok") is not True:
+                raise deepseek.ProviderError("AgentRouter did not return the expected structured reply. Check your model access.")
+        keys.set(user.id, item)
         return connection(user)
 
     @api.delete("/api/chat/connection")
     def disconnect(user=Student):
         keys.remove(user.id)
-        return {"connected": False, "model": deepseek.MODEL}
+        return {"connected": False, "model": deepseek.MODEL, "provider": None}
 
     def key_for(user):
         key = keys.get(user.id)
         if not key:
-            raise HTTPException(409, "Connect your DeepSeek key to use chat.")
+            raise HTTPException(409, "Connect DeepSeek or AgentRouter to use chat.")
         if not rate.allow("chat:" + user.id, 12):
             raise HTTPException(429, "Too many AI requests. Try again in a minute.")
-        return key
+        return key if key.provider == "agentrouter" else key.key
 
     def assessment(job, profile):
-        return career.assess(profile, job.requirements, location=job.location, employment=job.employment,
+        return career.assess(profile, job.requirements, location=job.location, employment=job.employment, workplace=job.workplace,
                              deadline=job.deadline, status=sources.status_of(job))
 
     def job_card(db, job_id, user, profile):
@@ -86,7 +101,8 @@ def install(api, *, engine, settings, Db, Student, profile_of, visible_job, job_
         state = read_state(db, user)
         return {"messages": state.get("messages", []), "searched": "results" in state,
                 "results": page(state, db, user, profile_of(db, user).data),
-                "selected": state.get("selected"), "filters": state.get("filters", {})}
+                "selected": state.get("selected"), "filters": state.get("filters", {}),
+                "pending": state.get("pending")}
 
     @api.get("/api/chat/jobs")
     def get_page(offset: int = Query(0, ge=0, le=50000), db=Db, user=Student):
@@ -139,8 +155,12 @@ and evidence (a short resume excerpt or empty string). Leave unknown fields out.
             selected = visible_job(db, selection, user)[0] if selection else None
             db.commit()
             yield event("progress", label="Understanding your request")
-            decision = chat.intent(key, message, history, safe_profile, state.get("filters", {}), supplied,
-                                   {"title": selected.title, "company": selected.company} if selected else None)
+            active = state.get("practice")
+            if input.confirm or active:
+                decision = ChatIntent(action="ask")
+            else:
+                decision = chat.intent(key, message, history, safe_profile, state.get("filters", {}), supplied,
+                                       {"title": selected.title, "company": selected.company} if selected else None)
             state["selected"] = selection
             if decision.references:
                 references = list(dict.fromkeys(ids[i - 1] for i in decision.references if i <= len(ids)))
@@ -154,7 +174,60 @@ and evidence (a short resume excerpt or empty string). Leave unknown fields out.
             follow_up = None
             changed = False
 
-            if decision.action == "search":
+            if input.confirm:
+                pending = state.get("pending")
+                if not pending:
+                    follow_up = "There is no pending application change."
+                elif input.confirmation_id != pending.get("id"):
+                    raise HTTPException(409, "This application change is newer. Reload chat and review it again.")
+                elif input.confirm == "cancel":
+                    state.pop("pending", None)
+                    follow_up = "I cancelled the change."
+                else:
+                    job_id = pending["job_id"]
+                    fields = pending["fields"]
+                    result = write_application(job_id, ApplicationInput.model_validate(fields), db, user, commit=False)
+                    state.pop("pending", None)
+                    follow_up = f"Updated {result['job']['title']} to {result['status']} in My applications."
+                    links.append({"title": "Open application tracker", "url": "/workspace/applications?job=" + job_id, "kind": "Nexora"})
+            elif active:
+                if message.casefold().strip(" .!") in {"stop", "cancel", "stop interview", "end interview", "cancel practice"}:
+                    state.pop("practice")
+                    follow_up = "Practice ended. You can ask for another session whenever you are ready."
+                elif active["kind"] == "assessment":
+                    correct, reason = practice.evaluate(active["topic"], message)
+                    state.pop("practice")
+                    topic = active["topic"]
+                    follow_up = ("Correct. " if correct else "Try another example. ") + reason
+                    db.add(Audit(user_id=user.id, action="skill.assessed", detail={"skill": topic, "correct": correct}))
+                    if correct:
+                        stored_profile = profile_of(db, user)
+                        original = stored_profile.data
+                        demonstrated = sorted({*original.get("assessed_skills", []), topic})
+                        stored_profile.data = {**original, "assessed_skills": demonstrated}
+                    for task in db.scalars(select(Task).join(Roadmap).where(Roadmap.user_id == user.id, Task.done.is_(False))):
+                        if task.task_key.casefold() == "study:" + topic or (topic == "dsa" and task.task_key == "study:Data structures"):
+                            tip = ("Assessment follow-up: try a harder example without notes." if correct else
+                                   "Assessment follow-up: review the worked example before trying this task again.")
+                            task.detail = task.detail.split("\nAssessment follow-up:", 1)[0] + "\n" + tip
+                    steps.append("Checked the answer against a saved answer key and updated related unfinished study tasks.")
+                else:
+                    row = owned(db, Interview, active["id"], user)
+                    last = len(row.answers) >= 2
+                    yield event("progress", label="Reviewing your interview answer")
+                    turn = practice.interview_turn(key, row.topic, safe_profile, active.get("job"), row.questions[-1]["prompt"], message, last)
+                    feedback = {"explanation": turn.feedback, "covered": [], "missing": [], "follow_up": turn.question if not last else "",
+                                "rubric": "AI feedback. Check technical claims with references or tests."}
+                    row.answers = [*row.answers, dict(answer=message, feedback=feedback)]
+                    follow_up = turn.feedback
+                    if last:
+                        state.pop("practice")
+                        follow_up += "\n\nPractice complete. Review your answers in Practise interviews."
+                        links.append({"title":"Practise interviews","url":"/workspace/interview","kind":"Nexora"})
+                    else:
+                        row.questions = [*row.questions, {"prompt": turn.question, "concepts": []}]
+                        follow_up += "\n\n" + turn.question
+            elif decision.action == "search":
                 filters = {} if decision.reset_search else dict(state.get("filters", {}))
                 for name, value in decision.filters.model_dump(exclude_unset=True).items():
                     if value is None:
@@ -166,14 +239,11 @@ and evidence (a short resume excerpt or empty string). Leave unknown fields out.
                     yield event("progress", label="Checking when job sources were last updated")
                     with refresh_lock:
                         db.expire_all()
-                        boards = list(sources.configured_boards(settings.boards))
-                        cutoff = now() - timedelta(minutes=max(1, settings.refresh_max_age))
-                        stale = [(slug, label) for slug, label in boards
-                                 if (board := db.get(Source, f"greenhouse:{slug}")) is None or not board.last_attempt or board.last_attempt < cutoff]
+                        stale = sources.stale_targets(db, sources.targets_for(settings), settings.refresh_max_age)
                         if stale:
                             db.commit()
                             yield event("progress", label="Refreshing employer job boards")
-                            facts["refresh"] = sources.refresh(db, ",".join(f"{slug}={label}" for slug, label in stale))
+                            facts["refresh"] = sources.refresh(db, stale)
                             steps.extend("Could not refresh " + row["source"] + ". Showing the last available listings."
                                          if row["error"] else "Refreshed " + row["source"] + "." for row in facts["refresh"])
                 yield event("progress", label="Searching listings and checking listed requirements")
@@ -183,6 +253,10 @@ and evidence (a short resume excerpt or empty string). Leave unknown fields out.
                 boards = list(db.scalars(select(Source).where(Source.demo.is_(user.demo))))
                 links = [{"title": row.label, "url": row.url, "kind": "Employer feed"} for row in boards if row.url]
                 steps.append(f"Searched {len(boards)} {'demo' if user.demo else 'employer'} sources. Found {len(matched)} matching records.")
+                steps.append(f"Region: {filters.get('location') or 'Worldwide across supported boards'}. Search time: {now().replace(tzinfo=timezone.utc).astimezone(ZoneInfo('Asia/Kolkata')).strftime('%d %b %Y %H:%M IST')}.")
+                unknown = sum(row[0].link_status != "confirmed" for row in matched)
+                steps.append(f"{unknown} matching links have no confirmed page check in Nexora.")
+                steps.extend(f"{board.label} was unavailable at the last refresh. Used saved data if available." for board in boards if board.error)
                 steps.append(f"Skipped {closed} listings with passed deadlines and {duplicates} duplicate URLs among the records checked.")
                 steps.append("Compared the job requirements with the saved profile. A board check confirms the listing was in the feed at that time.")
                 facts.update(filters=filters, total=len(matched), jobs=[chat.describe_job(*row[:3]) for row in matched[:5]],
@@ -190,8 +264,8 @@ and evidence (a short resume excerpt or empty string). Leave unknown fields out.
                 facts["jobs"] = [{**job, "description": job["description"][:500]} for job in facts["jobs"]]
                 db.commit()
             elif decision.action == "career":
-                facts["careers"] = career.recommend(profile, [])[:5]
-                steps.append("Compared your saved interests and skills with career paths.")
+                facts["careers"] = career.recommend(profile, decision.career_interests)[:6]
+                steps.append("Compared your stated interests and saved skills with career paths.")
             elif decision.action == "ask":
                 follow_up = decision.question or "What would you like help with?"
             elif decision.action == "applications":
@@ -206,7 +280,7 @@ and evidence (a short resume excerpt or empty string). Leave unknown fields out.
                 drafts = list(db.scalars(select(Resume).where(Resume.user_id == user.id, Resume.status == "confirmed").limit(8)))
                 facts["resume_skills"] = sorted({skill["name"] for row in drafts for skill in row.extracted.get("skills", [])})
                 facts["public_projects"] = public_jobs
-                facts["note"] = "A confirmed student claim or public repo does not prove skill, authorship or independent verification."
+                facts["note"] = "A confirmed student claim or public repo does not prove skill, authorship or independent verification. A passed short skill check demonstrates only that check."
                 links.extend(public_jobs)
                 links.append({"title": "Try a short practice exercise", "url": "/workspace/interview", "kind": "Nexora"})
                 steps.append(f"Found {len(public_jobs)} linked public GitHub repositories and checked {len(drafts)} confirmed resume records.")
@@ -216,26 +290,58 @@ and evidence (a short resume excerpt or empty string). Leave unknown fields out.
                 if jobs:
                     steps.append("Read the selected listing and compared its stated requirements with your profile.")
                     for job, source in jobs:
-                        if job.url and sources.status_of(job) == "active":
-                            links.append({"title": job.title, "url": job.url, "kind": "Employer application"})
+                        if (url := job.apply_url or job.url) and sources.status_of(job) == "active":
+                            links.append({"title": job.title, "url": url, "kind": "Employer application"})
                         if page_url := CAREERS_PAGES.get(job.company):
                             links.append({"title": job.company + " careers", "url": page_url, "kind": "Official company information"})
                 primary = jobs[0][0] if jobs else None
                 if decision.action == "compare" and len(jobs) < 2:
                     follow_up = "Which jobs should I compare? You can say “compare jobs 1 and 2”."
-                elif decision.action in {"save", "reminder", "apply", "job"} and not primary:
+                elif decision.action in {"save", "reminder", "apply", "job", "update_application"} and not primary:
                     follow_up = "Which job do you mean? Choose one in your results or give me its result number."
+                elif decision.action == "update_application":
+                    status = decision.application_status
+                    if not status:
+                        follow_up = "What stage should I record for this application?"
+                    elif decision.reminder_date and status == "Applied" and decision.reminder_date > ist_today():
+                        follow_up = "What date did you apply? Use today or an earlier date."
+                    else:
+                        fields = {"status": status}
+                        if decision.reminder_date and status in {"Applied", "Assessment", "Interview"}:
+                            field = {"Applied": "applied_on", "Assessment": "assessment_on", "Interview": "interview_on"}[status]
+                            fields[field] = decision.reminder_date.isoformat()
+                        state["pending"] = {"id": uuid4().hex, "job_id": primary.id, "title": primary.title, "fields": fields}
+                        follow_up = f"Confirm that you want to record {primary.title} at {primary.company} as {status}."
+                elif decision.action == "assess_skill":
+                    topic = (decision.interview_topic or "").strip().casefold()
+                    topic = practice.ALIASES.get(topic, topic)
+                    if topic not in practice.CHECKS:
+                        follow_up = "Which skill should I check? Try Python, SQL, C++, DSA or probability."
+                    else:
+                        state["practice"] = {"kind": "assessment", "topic": topic}
+                        follow_up = "Quick skill check. " + practice.CHECKS[topic][0]
+                elif decision.action == "mock_interview":
+                    topic = (decision.interview_topic or (primary.title if primary else "Software engineering"))[:50]
+                    job_context = {"title": primary.title, "company": primary.company,
+                                   "requirements": primary.requirements, "description": primary.description[:2600]} if primary else None
+                    yield event("progress", label="Preparing your first interview question")
+                    turn = practice.interview_turn(key, topic, safe_profile, job_context)
+                    row = Interview(user_id=user.id, topic=topic, questions=[{"prompt":turn.question,"concepts":[],"ai":True}], answers=[])
+                    db.add(row)
+                    db.flush()
+                    state["practice"] = {"kind":"interview", "id":row.id, "job":job_context}
+                    follow_up = "AI-generated mock interview. Reply with your answer or type “stop interview”.\n\n" + turn.question
                 elif decision.action == "save":
                     existing = db.scalar(select(Application).where(Application.user_id == user.id, Application.opportunity_id == primary.id))
-                    facts["saved"] = (existing is not None) or bool(write_application(primary.id, ApplicationInput(), db, user))
+                    facts["saved"] = (existing is not None) or bool(write_application(primary.id, ApplicationInput(), db, user, commit=False))
                     follow_up = f"Saved {primary.title} at {primary.company}. You can find it in My applications."
                     links.append({"title": "My applications", "url": "/workspace/applications?job=" + primary.id, "kind": "Nexora"})
                 elif decision.action == "reminder":
                     if not decision.reminder_date or not decision.reminder_type or decision.reminder_date < ist_today():
-                        follow_up = "What future date should I use, and is this an assessment, interview or follow-up reminder?"
+                        follow_up = "What date is your reminder for?" if decision.reminder_type else "Is the reminder for an assessment, interview or follow-up?"
                     else:
                         field = {"follow-up": "reminder_on", "assessment": "assessment_on", "interview": "interview_on"}[decision.reminder_type]
-                        write_application(primary.id, ApplicationInput(**{field: decision.reminder_date}), db, user)
+                        write_application(primary.id, ApplicationInput(**{field: decision.reminder_date}), db, user, commit=False)
                         follow_up = f"Set an {decision.reminder_type} reminder for {decision.reminder_date.strftime('%d %b %Y')} IST. It will appear in Reminders when due."
                 elif decision.action == "interview":
                     company = primary.company if primary else decision.company
@@ -251,16 +357,22 @@ and evidence (a short resume excerpt or empty string). Leave unknown fields out.
                                      for row in reports)
                         if not primary and company in CAREERS_PAGES:
                             links.append({"title": company + " careers", "url": CAREERS_PAGES[company], "kind": "Official company information"})
+                        if official := INTERVIEW_GUIDES.get(company.casefold()):
+                            links.append({"title": company + " interview guide", "url": official, "kind": "Official company information"})
+                            facts["official_guide"] = "A link to the employer's interview guide is available. Its contents were not fetched during this chat."
                         steps.append(f"Found {len(reports)} candidate-reported discussions." + (" " + limitation if limitation else ""))
                 elif decision.action == "plan":
                     role = decision.career_id if decision.career_id in career.CATALOG else profile.get("target")
                     role = role if role in career.CATALOG else career.recommend(profile, [primary.title] if primary else [])[0]["id"]
-                    plan = create_plan(PlanInput(role=role, opportunity_id=primary.id if primary else None), db, user)
-                    follow_up = "I saved a four-week preparation plan. Your first steps:\n" + "\n".join(
+                    days = decision.days or 28
+                    plan = create_plan(PlanInput(role=role, opportunity_id=primary.id if primary else None, days=days,
+                                                 minutes=decision.minutes or 30, style=decision.study_style or "hands-on"),
+                                       db, user, commit=False, difficulty=decision.difficulty)
+                    follow_up = f"I saved a {days}-day study plan. Your first steps:\n" + "\n".join(
                         f"• Week {task['week']}. {task['title']}" for task in plan["tasks"][:4]
                     )
-                    steps.append("Saved a four-week preparation plan with activities and progress tracking.")
-                    links.append({"title": "My preparation plan", "url": "/workspace/roadmap", "kind": "Nexora"})
+                    steps.append(f"Saved a {days}-day plan with activities, a skill checkpoint and progress tracking.")
+                    links.append({"title": "Open this study plan", "url": "/workspace/roadmap?plan=" + plan["id"], "kind": "Nexora"})
                 elif decision.action == "resume":
                     docs = list(db.scalars(select(Resume).where(Resume.user_id == user.id, Resume.status == "confirmed").order_by(Resume.version.desc()).limit(1)))
                     facts["confirmed_resume"] = chat.limited_profile(docs[0].extracted) if docs else {}
@@ -301,11 +413,13 @@ and evidence (a short resume excerpt or empty string). Leave unknown fields out.
             db.commit()
             yield event("done", messages=state["messages"], searched="results" in state,
                         results=page(state, db, user, profile) if changed else None,
-                        selected=state.get("selected"), filters=state.get("filters", {}))
+                        selected=state.get("selected"), filters=state.get("filters", {}), pending=state.get("pending"))
 
     @api.post("/api/chat")
     def send_chat(input: ChatInput, db=Db, user=Student):
-        key = key_for(user)
+        if input.confirm and not input.confirmation_id:
+            raise HTTPException(422, "Confirm a specific change from the chat card.")
+        key = None if input.confirm else key_for(user)
         if input.job_id:
             visible_job(db, input.job_id, user)
         row = db.get(ChatWorkspace, user.id)
@@ -319,7 +433,7 @@ and evidence (a short resume excerpt or empty string). Leave unknown fields out.
                 row = db.get(ChatWorkspace, user.id)
         state = {**row.state, "_revision": row.revision}
         record = profile_of(db, user)
-        profile = dict(record.data) if record.onboarding_done else {}
+        profile = dict(record.data) if record.onboarding_done else {"assessed_skills": record.data.get("assessed_skills", [])}
         db.expunge(user)
         db.rollback()
 
@@ -330,7 +444,7 @@ and evidence (a short resume excerpt or empty string). Leave unknown fields out.
             except deepseek.ProviderError as exc:
                 yield event("error", detail=str(exc), status=exc.status)
             except HTTPException as exc:
-                yield event("error", detail=str(exc.detail), status=exc.status)
+                yield event("error", detail=str(exc.detail), status=exc.status_code)
 
         return StreamingResponse(events(), media_type="application/x-ndjson",
                                  headers={"X-Accel-Buffering": "no", "Cache-Control": "no-store"})

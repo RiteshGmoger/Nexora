@@ -1,34 +1,30 @@
-# Verification
+# Verification commands
 
-Run from the Nexora project directory.
+Run from the repository root.
 
 ```bash
-.venv/bin/alembic upgrade head
-.venv/bin/alembic check
-.venv/bin/python -m app.db.seed_demo
 .venv/bin/python -m pytest -q
 npm --prefix frontend run build
+.venv/bin/alembic check
 ```
 
-Start the real web processes with `./start`. In a separate shell, verify `http://127.0.0.1:5173/api/health` and `/api/showcase`. Run `npm --prefix frontend exec -- playwright install chromium` once if Chromium is unavailable. To use a compatible installed browser, set `NEXORA_CHROMIUM` to its executable path.
+Use `./start` and run `npm --prefix frontend run test:e2e` in another terminal for the basic Chromium regressions. Set `NEXORA_CHROMIUM=/usr/bin/google-chrome` when using the installed Chrome binary. Set `NEXORA_E2E_LIVE=1` for the browser test against an imported employer catalogue.
+
+Run the full browser suite against a disposable SQLite copy, with the explicitly mocked AI provider:
 
 ```bash
-npm --prefix frontend run test:e2e
-NEXORA_E2E_LIVE=1 npm --prefix frontend run test:e2e
+umask 077
+qa_dir=$(mktemp -d /tmp/nexora-qa.XXXXXX)
+.venv/bin/python -c "import sqlite3,sys; sqlite3.connect('file:var/nexora.sqlite3?mode=ro',uri=True).backup(sqlite3.connect(sys.argv[1]))" "$qa_dir/check.sqlite3"
+NEXORA_DATABASE_URL="sqlite:///$qa_dir/check.sqlite3" NEXORA_PUBLIC_ORIGIN=http://127.0.0.1:5174 NEXORA_BOARDS_MAX_AGE_MINUTES=1440 .venv/bin/python -m uvicorn tests.chat_browser_fixture:app --port 8088
 ```
 
-Refresh public feeds in the UI before running the live case. It uses a Cloudflare listing already stored in the catalogue and checks the link and tracking workflow. The browser suite isolates sessions and writes screenshots to `test-output/verified/`.
+In a separate terminal, run `NEXORA_API_PROXY=http://127.0.0.1:8088 npm --prefix frontend run dev -- --port 5174 --strictPort`. Then run:
 
-| Workflow | Verification |
-| --- | --- |
-| Beginner | Register, manually edit education, explore careers, select a role and generate a plan |
-| Resume | Live PDF extraction, browser DOCX review and confirmation, persisted versions and cross-account access checks |
-| Opportunity discovery | Live Cloudflare and Figma imports, browser search, source link, saved real listing and manual status update |
-| Eligibility and missing evidence | Browser comparison for a seeded job and unit checks for unknown, met and unmet criteria |
-| Learning | Generate a roadmap and reload completed tasks |
-| Applications and reminders | Stage updates, read state across reloads, repeat acknowledgement, stale reminder and cross-account checks |
-| Showcase | Click all 11 stages, open its working screen, try personas, inspect desktop and 390px mobile layouts, and check overflow at 320px |
-| Error and empty states | Recover from a failed showcase response, clear empty filters, reject unsupported/unreadable documents and fall back after invalid AI output or timeout |
-| Storage | Migrate existing data, rerun the seed, preserve records, and check deletion cascades |
+```bash
+NEXORA_TEST_AI_FIXTURE=1 NEXORA_E2E_LIVE=1 NEXORA_TEST_URL=http://127.0.0.1:5174 NEXORA_CHROMIUM=/usr/bin/google-chrome npm --prefix frontend run test:e2e
+```
 
-Upstream link and pay data depend on the employer feed. The current prototype uses manual refresh, in-app reminders and local text interview practice. External provider credentials and a Docling model install are optional.
+The final run passed **19 backend tests, five Chromium scenarios, TypeScript/Vite production build and Alembic schema checks**. Local PDF and DOCX parsing, account isolation, encrypted key handling, application confirmation, world-region filters, study plan adaptation, interview progression and browser layout were exercised. Mock provider tests exercise the interface, request protocol and error states. Successful live AI inference requires an authorised key. In a personal workspace select the matching provider, connect and send a career or job question. Only a real successful response counts.
+
+Eleven real employer boards responded in the integration run. The original listing recheck and individual page checks are documented in the [master guide](NEXORA_MASTER_GUIDE.md#h-job-data). For a separate application-page check use `.venv/bin/python -m app.db.verify_job_links --source greenhouse:cloudflare --source greenhouse:figma`. Add `--save` to update stored checks. Use a disposable copy for automated tests that create or delete users.

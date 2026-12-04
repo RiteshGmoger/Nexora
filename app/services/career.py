@@ -2,8 +2,14 @@
 import re
 from app.dates import ist_today
 
+
+def skill_key(value):
+    key = value.strip().casefold()
+    return {"dsa": "data structures", "cpp": "c++", "js": "javascript", "ts": "typescript"}.get(key, key)
+
 CATALOG = {
     "software": ("Software engineering", "Design and ship reliable applications with a team.", ["programming", "building", "logic"], ["Python", "Git", "Data structures", "SQL"], "Explore frontend, backend, and systems tasks through a small product you can ship."),
+    "backend": ("Backend development", "Build the APIs and databases that power apps.", ["programming", "building", "systems"], ["Python", "SQL", "Git", "FastAPI", "Docker"], "Build and test an API backed by a database."),
     "quant-dev": ("Quantitative development", "Build dependable systems for market data, research, and execution.", ["math", "programming", "finance"], ["C++", "Python", "Data structures", "Linux"], "Try a replayable market-data pipeline and measure its performance."),
     "quant-research": ("Quantitative research", "Form hypotheses and test them against financial and statistical data.", ["math", "research", "finance"], ["Python", "Probability", "Statistics", "Pandas"], "Investigate validation, leakage and the mathematics employers expect."),
     "data": ("Data science", "Use statistics and experiments to answer questions with data.", ["math", "research", "data"], ["Python", "SQL", "Statistics", "Pandas"], "Compare analytics roles with model-heavy data science roles."),
@@ -56,7 +62,9 @@ def detected_skills(text: str):
 
 
 def recommend(profile: dict, interests: list[str]):
-    selected = set(interests) | set(profile.get("interests", []))
+    aliases = {"mathematics": "math", "maths": "math", "coding": "programming", "finance and markets": "finance"}
+    selected = {aliases.get(value.strip().casefold(), value.strip().casefold())
+                for value in [*interests, *profile.get("interests", [])]}
     known = {s["name"].casefold() for s in profile.get("skills", [])}
     results = []
     for key, (title, description, tags, skills, explore) in CATALOG.items():
@@ -76,7 +84,7 @@ def degree_key(value):
     return equivalents.get(text, text)
 
 
-def assess(profile: dict, requirements: dict, *, location=None, employment=None, deadline=None, status="active"):
+def assess(profile: dict, requirements: dict, *, location=None, employment=None, deadline=None, status="active", workplace=None):
     checks = []
     for field, label, requirement in (("graduation_year", "Graduation year", "years"), ("degree", "Degree", "degrees"), ("branch", "Branch", "branches")):
         options = requirements.get(requirement) or []
@@ -99,17 +107,21 @@ def assess(profile: dict, requirements: dict, *, location=None, employment=None,
         checks.append(dict(label="Qualification", state="Unverified", detail=qualification))
     evidence = []
     score = total = 0.0
-    student = {row["name"].casefold(): row for row in profile.get("skills", [])}
+    student = {skill_key(row["name"]): row for row in profile.get("skills", [])}
+    assessed = {skill_key(item) for item in profile.get("assessed_skills", [])}
     seen = set()
     for group, weight in (("required", 2), ("preferred", 1)):
         for skill in requirements.get(group, []):
-            key = skill.casefold()
+            key = skill_key(skill)
             if key in seen:
                 continue
             seen.add(key)
             row = student.get(key)
             total += weight
-            if row and row.get("evidence"):
+            if key in assessed:
+                score += weight
+                state, detail = "Assessment passed", "Passed a short Nexora question on this topic."
+            elif row and row.get("evidence"):
                 score += weight
                 state, detail = "Demonstrated", row["evidence"]
             elif row:
@@ -119,7 +131,7 @@ def assess(profile: dict, requirements: dict, *, location=None, employment=None,
                 state, detail = "Missing evidence", "This skill has no entry in your confirmed profile."
             evidence.append(dict(skill=skill, requirement=group, state=state, detail=detail))
     reasons = []
-    for value, preference, label in ((location, profile.get("preferred_location"), "Location"), (employment, profile.get("employment"), "Employment type")):
+    for value, preference, label in ((location, profile.get("preferred_location"), "Location"), (employment, profile.get("employment"), "Employment type"), (workplace, profile.get("preferred_workplace"), "Work arrangement")):
         if value and preference:
             matches = preference.casefold() in value.casefold()
             reasons.append(f"{label}: {value} {'matches' if matches else 'differs from'} your preference for {preference}.")
@@ -133,12 +145,14 @@ def assess(profile: dict, requirements: dict, *, location=None, employment=None,
     return dict(eligibility=eligibility, checks=checks, evidence=evidence, compatibility=round(100 * score / total) if total else None, reasons=reasons)
 
 
-def plan_tasks(role: str, profile: dict, weeks: int, minutes: int, style: str, requirements: dict | None = None):
+def plan_tasks(role: str, profile: dict, weeks: int, minutes: int, style: str, requirements: dict | None = None, *, difficulty=None):
     title, _, _, skills, _ = CATALOG[role]
-    required = requirements or dict(required=skills[:3], preferred=skills[3:])
+    required = requirements if requirements and (requirements.get("required") or requirements.get("preferred")) else dict(required=skills[:3], preferred=skills[3:])
     evidence = assess(profile, required)["evidence"]
-    gaps = sorted((row for row in evidence if row["state"] != "Demonstrated"), key=lambda row: row["requirement"] != "required")
+    gaps = sorted((row for row in evidence if row["state"] not in {"Demonstrated", "Assessment passed"}), key=lambda row: row["requirement"] != "required")
     topics = [row["skill"] for row in gaps] or skills[:2]
+    challenge = {"beginner": "Start with one small worked example.", "intermediate": "Try it without notes and test a second case.",
+                 "advanced": "Measure a trade-off and explain why your solution handles edge cases."}.get(difficulty, "")
     budget = minutes * 5
     tasks = []
     for index, topic in enumerate(topics):
@@ -146,10 +160,13 @@ def plan_tasks(role: str, profile: dict, weeks: int, minutes: int, style: str, r
         reason = next((row["detail"] for row in gaps if row["skill"] == topic), "Deepen your existing evidence with a fresh example.")
         tasks.append(dict(task_key="study:" + topic, week=min(weeks, index + 1), title=f"Practice {topic}",
             detail=f"{reason} {EXERCISES.get(topic, 'Build one small example and explain how you know it works.')} " +
-                ("Write a short explanation before coding." if style == "reading" else "Keep a short record of what you tried."),
+                ("Write a short explanation before coding." if style == "reading" else "Keep a short record of what you tried.") + (f" {challenge}" if challenge else ""),
             resource=dict(title=label, url=link), minutes=max(10, min(90, budget // 8))))
     tasks.extend([
         dict(task_key="project", week=max(1, weeks - 1), title="Build one portfolio proof", detail=f"Combine {', '.join(topics[:2])} in a small project for {title.lower()}. Document the goal, your decisions, and how to reproduce the result.", resource=dict(title="GitHub README guidance", url="https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-readmes"), minutes=max(15, min(120, budget // 3))),
+        dict(task_key="checkpoint", week=max(1, weeks // 2), title="Check one priority skill",
+             detail=f"Try a question about {topics[0]} without notes. Ask Nexora in chat to check this skill, then revisit any mistake.",
+             resource=dict(title="Open AI chat", url="/workspace"), minutes=min(30, minutes)),
         dict(task_key="interview", week=weeks, title="Practice explaining your trade-offs", detail="Explain one project decision, one failure mode and one improvement. Record what you want to revisit.", resource=dict(title="Open practice interviews", url="/workspace/interview"), minutes=max(10, min(45, budget // 9))),
     ])
     return tasks

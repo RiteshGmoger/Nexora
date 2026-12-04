@@ -10,7 +10,7 @@ fi
 if [[ ! -x .venv/bin/python ]]; then
   python3 -m venv .venv
 fi
-if ! .venv/bin/python -c 'import alembic, casbin, fastapi, httpx, python_multipart, sqlalchemy, uvicorn' 2>/dev/null; then
+if ! .venv/bin/python -c 'import alembic, casbin, cryptography, fastapi, httpx, python_multipart, sqlalchemy, uvicorn' 2>/dev/null; then
   if ! .venv/bin/python -m pip --version >/dev/null 2>&1; then
     .venv/bin/python -m ensurepip
   fi
@@ -19,11 +19,15 @@ fi
 if [[ ! -x frontend/node_modules/.bin/vite ]]; then
   npm --prefix frontend ci
 fi
+api_port=${NEXORA_API_PORT:-8087}
+ui_port=${NEXORA_UI_PORT:-5173}
+export NEXORA_API_PROXY="http://127.0.0.1:$api_port"
+export NEXORA_PUBLIC_ORIGIN=${NEXORA_PUBLIC_ORIGIN:-http://localhost:$ui_port}
 cleanup() { kill "$api_pid" "$ui_pid" 2>/dev/null || true; }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
-.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8087 &
+.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port "$api_port" &
 api_pid=$!
-npm --prefix frontend run dev -- --port 5173 --strictPort &
+npm --prefix frontend run dev -- --port "$ui_port" --strictPort &
 ui_pid=$!
 wait -n "$api_pid" "$ui_pid"
