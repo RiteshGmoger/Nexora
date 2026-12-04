@@ -1,0 +1,564 @@
+"""Student workspace HTTP API."""
+from contextlib import asynccontextmanager
+from datetime import date, timedelta
+import hashlib
+import logging
+from pathlib import Path
+import secrets
+from threading import Lock
+from urllib.parse import quote
+
+from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
+from fastapi.responses import JSONResponse
+from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.config import Settings
+from app.db.engine import make_engine, migrate
+from app.db.models import (
+    Application, ApplicationEvent, Assessment, Audit, Interview, Opportunity, Profile, Resume, Roadmap,
+    SessionToken, Source, Task, User, now,
+)
+from app.db.seed_demo import PERSONAS, copy_workspace, demo_email, seed
+from app.schemas import (
+    ApplicationInput, CareerInput, CoachInput, InterviewAnswer, InterviewStart, Login, PlanInput,
+    ProfileData, Register, ReminderRead, TaskInput,
+)
+from app.security import RateLimit, password_hash, password_matches, student_policy, token_digest
+from app.services import career, coaching, reminders, resumes, sources
+
+logger = logging.getLogger("nexora")
+
+
+def record(model, *omit):
+    return {col.name: getattr(model, col.name) for col in model.__table__.columns if col.name not in omit}
+
+
+def public_user(user):
+    return dict(id=user.id, name=user.name, email=None if user.demo else user.email, demo=user.demo)
+
+
+def audit(db, user, action, detail=None):
+    db.add(Audit(user_id=user.id, action=action, detail=detail or {}))
+
+
+def job_dict(job, source):
+    return {**record(job, "url_key"), "status": sources.status_of(job), "demo": source.demo, "source": source.label,
+            "source_url": source.url, "source_error": source.error}
+
+
+def resume_dict(row):
+    return record(row, "content", "sha256", "user_id")
+
+
+def selected_role(key):
+    if key not in career.CATALOG:
+        raise HTTPException(422, "Choose a career path from the list.")
+    return career.CATALOG[key]
+
+
+def create_app(settings=None):
+    settings = settings or Settings()
+    engine = make_engine(settings.database_url)
+    private_records = student_policy()
+    auth_rate, ai_rate, refresh_rate = (RateLimit() for _ in range(3))
+    refresh_lock = Lock()
+    dummy_hash = password_hash(secrets.token_urlsafe(24))
+
+    @asynccontextmanager
+    async def lifespan(_):
+        migrate(engine)
+        if settings.demo_enabled:
+            with Session(engine) as db:
+                seed(db)
+        yield
+        engine.dispose()
+
+    api = FastAPI(title="Nexora CareerBridge", lifespan=lifespan)
+    api.state.engine = engine
+
+    @api.middleware("http")
+    async def boundary(request, call_next):
+        if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+            origin = request.headers.get("origin")
+            local_aliases = {"http://127.0.0.1:5173", "http://localhost:5173"} if settings.public_origin in {"http://localhost:5173", "http://127.0.0.1:5173"} else set()
+            if origin and origin not in {settings.public_origin, *local_aliases}:
+                return JSONResponse({"detail": "This request must come from the Nexora site."}, status_code=403)
+            limit = request.headers.get("content-length")
+            if limit and limit.isdecimal() and int(limit) > resumes.MAX_FILE + 100_000:
+                return JSONResponse({"detail": "This request is too large."}, status_code=413)
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        if request.url.path.startswith("/api"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
+    def database():
+        with Session(engine, expire_on_commit=False) as db:
+            yield db
+
+    Db = Depends(database)
+
+    def auth_user(request: Request, db: Session = Db):
+        token = request.cookies.get("nexora_session")
+        entry = db.get(SessionToken, token_digest(token)) if token else None
+        user = db.get(User, entry.user_id) if entry and entry.expires_at > now() else None
+        if user is None or user.template or (user.demo and not settings.demo_enabled):
+            raise HTTPException(401, "Sign in to open your workspace.")
+        return user
+
+    Student = Depends(auth_user)
+
+    def auth_throttle(request):
+        if not auth_rate.allow(request.client.host if request.client else "local", 24):
+            raise HTTPException(429, "Too many sign-in attempts. Try again shortly.")
+
+    def sign_in(user, request, response, db):
+        if user.demo:
+            # Bound the lifetime of inactive temporary workspaces.
+            db.execute(delete(User).where(User.demo.is_(True), User.template.is_(False),
+                User.created_at < now() - timedelta(days=7)))
+        previous = request.cookies.get("nexora_session")
+        if previous:
+            db.execute(delete(SessionToken).where(SessionToken.digest == token_digest(previous)))
+        db.execute(delete(SessionToken).where(SessionToken.expires_at < now()))
+        token = secrets.token_urlsafe(32)
+        db.add(SessionToken(digest=token_digest(token), user_id=user.id, expires_at=now() + timedelta(days=7)))
+        db.commit()
+        response.set_cookie("nexora_session", token, max_age=604800, httponly=True, secure=settings.secure_cookie, samesite="lax")
+        return public_user(user)
+
+    def profile_of(db, user):
+        return db.get(Profile, user.id)
+
+    def owned(db, model, key, user):
+        row = db.get(model, key)
+        if row is None or not private_records.enforce(user.id, row, "access"):
+            raise HTTPException(404, "This record could not be found.")
+        return row
+
+    def visible_job(db, key, user):
+        row = db.get(Opportunity, key)
+        source = db.get(Source, row.source_id) if row else None
+        if row is None or source is None or (source.demo and not user.demo):
+            raise HTTPException(404, "This opportunity could not be found.")
+        return row, source
+
+    def app_dict(db, item):
+        row = db.get(Opportunity, item.opportunity_id)
+        history = db.scalars(select(ApplicationEvent).where(ApplicationEvent.application_id == item.id).order_by(ApplicationEvent.created_at, ApplicationEvent.id))
+        return {**record(item, "user_id", "reminder_read_key"), "job": job_dict(row, db.get(Source, row.source_id)),
+                "history": [record(event, "application_id") for event in history],
+                "needs_attention": reminders.due_reminder(item, row) is not None}
+
+    def plan_dict(db, plan):
+        tasks = db.scalars(select(Task).where(Task.roadmap_id == plan.id).order_by(Task.week, Task.task_key))
+        return {**record(plan, "user_id"), "tasks": [record(task, "roadmap_id") for task in tasks]}
+
+    @api.get("/api/health")
+    def health():
+        return {"status": "ok", "demo_enabled": settings.demo_enabled}
+
+    @api.post("/api/auth/register", status_code=201)
+    def register(input: Register, request: Request, response: Response, db: Session = Db):
+        auth_throttle(request)
+        if input.email.endswith(("@demo.nexora.invalid", "@session.nexora.invalid")):
+            raise HTTPException(422, "Use a personal email address.")
+        user = User(name=input.name, email=input.email, password=password_hash(input.password))
+        db.add(user)
+        try:
+            db.flush()
+        except IntegrityError as exc:
+            raise HTTPException(409, "An account already exists for this email.") from exc
+        db.add(Profile(user_id=user.id, data=ProfileData(name=input.name).model_dump()))
+        return sign_in(user, request, response, db)
+
+    @api.post("/api/auth/login")
+    def login(input: Login, request: Request, response: Response, db: Session = Db):
+        auth_throttle(request)
+        user = db.scalar(select(User).where(User.email == input.email))
+        valid = password_matches(input.password, user.password if user else dummy_hash)
+        if not user or not valid or (user.demo and (not settings.demo_enabled or not user.template)):
+            raise HTTPException(401, "Email or password is incorrect.")
+        if user.template:
+            user = copy_workspace(db, user.email.split("@")[0])
+        return sign_in(user, request, response, db)
+
+    @api.post("/api/auth/logout")
+    def logout(request: Request, response: Response, db: Session = Db):
+        token = request.cookies.get("nexora_session")
+        if token:
+            db.execute(delete(SessionToken).where(SessionToken.digest == token_digest(token)))
+            db.commit()
+        response.delete_cookie("nexora_session")
+        return {"ok": True}
+
+    @api.get("/api/auth/me")
+    def me(user: User = Student):
+        return public_user(user)
+
+    @api.get("/api/demo/personas")
+    def personas():
+        return [dict(id=key, name=name, role=role, description=detail) for key, (name, role, detail) in PERSONAS.items()] if settings.demo_enabled else []
+
+    @api.post("/api/demo/{key}")
+    def enter_demo(key: str, request: Request, response: Response, db: Session = Db):
+        auth_throttle(request)
+        user = copy_workspace(db, key) if settings.demo_enabled and key in PERSONAS else None
+        if user is None:
+            raise HTTPException(404, "This demo persona is unavailable.")
+        return sign_in(user, request, response, db)
+
+    @api.get("/api/showcase")
+    def showcase(db: Session = Db):
+        if not settings.demo_enabled:
+            raise HTTPException(404, "The interactive showcase is disabled.")
+        user = db.scalar(select(User).where(User.email == demo_email("arjun"), User.template.is_(True), User.demo.is_(True)))
+        if user is None:
+            raise HTTPException(503, "Demo data is being prepared.")
+        prospect, source = visible_job(db, "orbit-swe", user)
+        draft = db.scalar(select(Resume).where(Resume.user_id == user.id))
+        plan = db.scalar(select(Roadmap).where(Roadmap.user_id == user.id))
+        match = db.scalar(select(Assessment).where(Assessment.user_id == user.id, Assessment.opportunity_id == prospect.id))
+        app = db.scalar(select(Application).where(Application.user_id == user.id, Application.opportunity_id == prospect.id))
+        demo_interview = db.scalar(select(Interview).where(Interview.user_id == user.id))
+        profile = profile_of(db, user).data
+        return dict(job=job_dict(prospect, source), resume=resume_dict(draft), profile=profile,
+            match=match.result, plan=plan_dict(db, plan), application=app_dict(db, app),
+            interview=record(demo_interview, "user_id"), careers=career.recommend(profile, []))
+
+    @api.get("/api/profile")
+    def get_profile(db: Session = Db, user: User = Student):
+        return record(profile_of(db, user), "user_id")
+
+    @api.put("/api/profile")
+    def update_profile(input: ProfileData, db: Session = Db, user: User = Student):
+        if input.target:
+            selected_role(input.target)
+        profile = profile_of(db, user)
+        profile.data = input.model_dump()
+        profile.onboarding_done = True
+        if input.name:
+            user.name = input.name
+        audit(db, user, "profile.updated")
+        db.commit()
+        return record(profile, "user_id")
+
+    @api.get("/api/resumes")
+    def list_resumes(db: Session = Db, user: User = Student):
+        return [resume_dict(row) for row in db.scalars(select(Resume).where(Resume.user_id == user.id).order_by(Resume.version.desc()))]
+
+    @api.post("/api/resumes", status_code=201)
+    def upload(file: UploadFile = File(...), db: Session = Db, user: User = Student):
+        filename = Path((file.filename or "").replace("\\", "/")).name
+        if len(filename) > 200 or Path(filename).suffix.lower() not in {".pdf", ".docx"}:
+            raise HTTPException(415, "Upload a PDF or DOCX resume.")
+        content = file.file.read(resumes.MAX_FILE + 1)
+        if not content or len(content) > resumes.MAX_FILE:
+            raise HTTPException(413, "Choose a file between 1 byte and 5 MB.")
+        checksum = hashlib.sha256(content).hexdigest()
+        existing = db.scalar(select(Resume).where(Resume.user_id == user.id, Resume.sha256 == checksum))
+        if existing:
+            return resume_dict(existing)
+        row = Resume(user_id=user.id, filename=filename, sha256=checksum, content=content, status="review")
+        try:
+            row.extracted = resumes.extract(filename, content, settings.parser)
+        except (ValueError, RuntimeError) as exc:
+            row.status = "failed"
+            row.error = str(exc)
+        row.version = (db.scalar(select(func.max(Resume.version)).where(Resume.user_id == user.id)) or 0) + 1
+        db.add(row)
+        try:
+            db.commit()
+        except IntegrityError as exc:
+            db.rollback()
+            existing = db.scalar(select(Resume).where(Resume.user_id == user.id, Resume.sha256 == checksum))
+            if existing:
+                return resume_dict(existing)
+            raise HTTPException(409, "Another upload finished first. Retry this upload.") from exc
+        return resume_dict(row)
+
+    @api.get("/api/resumes/{key}/download")
+    def download_resume(key: str, db: Session = Db, user: User = Student):
+        row = owned(db, Resume, key, user)
+        content_type = "application/pdf" if row.filename.lower().endswith(".pdf") else "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        return Response(row.content, media_type=content_type, headers={"Content-Disposition": "attachment; filename*=UTF-8''" + quote(row.filename)})
+
+    @api.post("/api/resumes/{key}/confirm")
+    def confirm_resume(key: str, input: ProfileData, db: Session = Db, user: User = Student):
+        row = owned(db, Resume, key, user)
+        if row.status == "failed":
+            raise HTTPException(409, "Use the manual profile or upload a readable document.")
+        if input.target:
+            selected_role(input.target)
+        profile = profile_of(db, user)
+        profile.data = input.model_dump()
+        profile.onboarding_done = True
+        if input.name:
+            user.name = input.name
+        row.status = "confirmed"
+        audit(db, user, "resume.confirmed", {"version": row.version})
+        db.commit()
+        return record(profile, "user_id")
+
+    @api.delete("/api/resumes/{key}")
+    def remove_resume(key: str, db: Session = Db, user: User = Student):
+        db.delete(owned(db, Resume, key, user))
+        audit(db, user, "resume.deleted")
+        db.commit()
+        return {"ok": True}
+
+    @api.post("/api/careers")
+    def careers(input: CareerInput, db: Session = Db, user: User = Student):
+        interests = input.interests + input.strengths
+        if input.goal:
+            interests.append(input.goal)
+        return career.recommend(profile_of(db, user).data, interests)
+
+    @api.get("/api/gaps/{role}")
+    def gaps(role: str, opportunity_id: str | None = None, db: Session = Db, user: User = Student):
+        title, _, _, required, _ = selected_role(role)
+        requirements = {"required": required[:3], "preferred": required[3:]}
+        if opportunity_id:
+            requirements = visible_job(db, opportunity_id, user)[0].requirements
+        result = career.assess(profile_of(db, user).data, requirements)
+        return {"title": title, **result, "practice": [dict(skill=item["skill"], task=career.EXERCISES.get(item["skill"], "Build a small example and document how you tested it.")) for item in result["evidence"] if item["state"] != "Demonstrated"]}
+
+    @api.get("/api/jobs")
+    def jobs(q: str = "", employment: str = "", workplace: str = "", category: str = "",
+             scope: str = "all", order: str = "recent", show_closed: bool = False, db: Session = Db, user: User = Student):
+        linked = select(Opportunity, Source).join(Source)
+        if not user.demo or scope == "live":
+            linked = linked.where(Source.demo.is_(False))
+        elif scope == "demo":
+            linked = linked.where(Source.demo.is_(True))
+        if scope == "saved":
+            linked = linked.join(Application, Application.opportunity_id == Opportunity.id).where(Application.user_id == user.id, Application.status == "Saved")
+        if q.strip():
+            from sqlalchemy import or_
+            phrase = q.strip()[:120]
+            linked = linked.where(or_(*(col.icontains(phrase, autoescape=True) for col in (Opportunity.title, Opportunity.company, Opportunity.location, Opportunity.description))))
+        if not show_closed:
+            from sqlalchemy import or_
+            linked = linked.where(Opportunity.status == "active", or_(Opportunity.deadline.is_(None), Opportunity.deadline >= date.today().isoformat()))
+        for text, col in ((employment, Opportunity.employment), (workplace, Opportunity.workplace), (category, Opportunity.category)):
+            if text:
+                linked = linked.where(col.icontains(text[:100], autoescape=True))
+        ordering = (Opportunity.title, Opportunity.id) if order == "title" else (Opportunity.verified_at.desc().nulls_last(), Opportunity.title, Opportunity.id)
+        records = db.execute(linked.order_by(*ordering).limit(750 if order == "match" else 150)).all()
+        if order == "match":
+            profile = profile_of(db, user).data
+
+            def rank(item):
+                job, _ = item
+                result = career.assess(profile, job.requirements, location=job.location,
+                    employment=job.employment, deadline=job.deadline, status=sources.status_of(job))
+                eligibility = {"Listed requirements met": 0, "Needs verification": 1, "Requirements unmet": 2, "Listing closed": 3}
+                compatibility = result["compatibility"]
+                return (eligibility[result["eligibility"]], -(compatibility if compatibility is not None else -1), job.title, job.id)
+
+            records.sort(key=rank)
+        seen_urls = set()
+        results = []
+        for row, source in records:
+            if row.url and row.url_key in seen_urls:
+                continue
+            if row.url:
+                seen_urls.add(row.url_key)
+            results.append(job_dict(row, source))
+        return results[:150]
+
+    @api.get("/api/jobs/{key}")
+    def job_details(key: str, db: Session = Db, user: User = Student):
+        row, source = visible_job(db, key, user)
+        return job_dict(row, source)
+
+    @api.get("/api/sources")
+    def get_sources(db: Session = Db, user: User = Student):
+        return [record(row) for row in db.scalars(select(Source).where(Source.demo.is_(False)))]
+
+    @api.post("/api/sources/refresh")
+    def refresh(db: Session = Db, user: User = Student):
+        if user.demo:
+            raise HTTPException(403, "Refresh public sources from a personal workspace.")
+        if not refresh_rate.allow("catalogue", 1):
+            raise HTTPException(429, "The source was checked recently. Try again in a minute.")
+        with refresh_lock:
+            results = sources.refresh(db, settings.boards)
+        return results
+
+    @api.post("/api/jobs/{key}/match")
+    def match_job(key: str, db: Session = Db, user: User = Student):
+        job, _ = visible_job(db, key, user)
+        result = career.assess(profile_of(db, user).data, job.requirements, location=job.location, employment=job.employment,
+            deadline=job.deadline, status=sources.status_of(job))
+        assessment = db.scalar(select(Assessment).where(Assessment.user_id == user.id, Assessment.opportunity_id == key))
+        if assessment is None:
+            assessment = Assessment(user_id=user.id, opportunity_id=key)
+            db.add(assessment)
+        assessment.result = result
+        assessment.updated_at = now()
+        audit(db, user, "match.generated", {"opportunity": key})
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+        return result
+
+    @api.get("/api/roadmaps")
+    def plans(db: Session = Db, user: User = Student):
+        return [plan_dict(db, plan) for plan in db.scalars(select(Roadmap).where(Roadmap.user_id == user.id).order_by(Roadmap.updated_at.desc()))]
+
+    def fill_plan(db, plan, input, user):
+        selected_role(input.role)
+        requirements = visible_job(db, input.opportunity_id, user)[0].requirements if input.opportunity_id else None
+        plan.role, plan.weeks, plan.minutes, plan.style = input.role, input.weeks, input.minutes, input.style
+        plan.updated_at = now()
+        db.flush()
+        existing = {row.task_key: row for row in db.scalars(select(Task).where(Task.roadmap_id == plan.id))}
+        for item in career.plan_tasks(input.role, profile_of(db, user).data, input.weeks, input.minutes, input.style, requirements):
+            key = item["task_key"]
+            row = existing.pop(key, None)
+            if row:
+                for name, val in item.items():
+                    setattr(row, name, val)
+            else:
+                db.add(Task(roadmap_id=plan.id, **item))
+        for row in existing.values():
+            if row.done or row.notes:
+                row.week = min(row.week, plan.weeks)
+            else:
+                db.delete(row)
+        audit(db, user, "roadmap.generated", {"role": input.role})
+        db.commit()
+        return plan_dict(db, plan)
+
+    @api.post("/api/roadmaps", status_code=201)
+    def create_plan(input: PlanInput, db: Session = Db, user: User = Student):
+        plan = Roadmap(user_id=user.id)
+        db.add(plan)
+        return fill_plan(db, plan, input, user)
+
+    @api.put("/api/roadmaps/{key}")
+    def regenerate(key: str, input: PlanInput, db: Session = Db, user: User = Student):
+        plan = owned(db, Roadmap, key, user)
+        return fill_plan(db, plan, input, user)
+
+    @api.patch("/api/tasks/{key}")
+    def update_task(key: str, input: TaskInput, db: Session = Db, user: User = Student):
+        row = db.get(Task, key)
+        if row is None:
+            raise HTTPException(404, "This task could not be found.")
+        owned(db, Roadmap, row.roadmap_id, user)
+        for name, value in input.model_dump(exclude_none=True).items():
+            setattr(row, name, value)
+        db.commit()
+        return record(row, "roadmap_id")
+
+    @api.get("/api/applications")
+    def applications(db: Session = Db, user: User = Student):
+        return [app_dict(db, row) for row in db.scalars(select(Application).where(Application.user_id == user.id).order_by(Application.updated_at.desc()))]
+
+    @api.get("/api/notifications")
+    def notifications(db: Session = Db, user: User = Student):
+        query = select(Application, Opportunity).join(Opportunity).where(Application.user_id == user.id)
+        due = [item for app, job in db.execute(query) if (item := reminders.due_reminder(app, job))]
+        return sorted(due, key=lambda item: (item["read"], item["due_on"], item["title"], item["id"]))
+
+    @api.put("/api/notifications/{key}/read")
+    def read_notification(key: str, input: ReminderRead, db: Session = Db, user: User = Student):
+        app = owned(db, Application, key, user)
+        reminder = reminders.due_reminder(app, db.get(Opportunity, app.opportunity_id))
+        if reminder is None or reminder["key"] != input.key:
+            raise HTTPException(409, "This reminder changed. Open notifications again to refresh it.")
+        if not reminder["read"]:
+            app.reminder_read_key = input.key
+            db.commit()
+        return {**reminder, "read": True}
+
+    @api.put("/api/applications/{job_key}")
+    def write_application(job_key: str, input: ApplicationInput, db: Session = Db, user: User = Student):
+        job, _ = visible_job(db, job_key, user)
+        existing = db.scalar(select(Application).where(Application.opportunity_id == job_key, Application.user_id == user.id))
+        row = existing or Application(user_id=user.id, opportunity_id=job_key)
+        if not existing:
+            db.add(row)
+        old_stage = row.status
+        for name, value in input.model_dump(mode="json", exclude_unset=True).items():
+            if value is not None or name in {"reminder_on", "assessment_on"}:
+                setattr(row, name, value)
+        row.status = row.status or "Saved"
+        if set(input.model_fields_set) & {"reminder_on", "assessment_on", "status"}:
+            current = reminders.due_reminder(row, job)
+            if current is None or not current["read"]:
+                row.reminder_read_key = None
+        row.updated_at = now()
+        try:
+            db.flush()
+            if row.status != old_stage:
+                db.add(ApplicationEvent(application_id=row.id, stage=row.status))
+                audit(db, user, "application.stage_changed", {"opportunity": job_key, "stage": row.status})
+            db.commit()
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(409, "This application changed in another request. Refresh and try again.") from exc
+        return app_dict(db, row)
+
+    @api.get("/api/interviews")
+    def interviews(db: Session = Db, user: User = Student):
+        return [record(row, "user_id") for row in db.scalars(select(Interview).where(Interview.user_id == user.id).order_by(Interview.created_at.desc()).limit(30))]
+
+    @api.post("/api/interviews", status_code=201)
+    def new_interview(input: InterviewStart, db: Session = Db, user: User = Student):
+        row = Interview(user_id=user.id, topic=input.topic, questions=[coaching.question(input.topic, 0)])
+        db.add(row)
+        db.commit()
+        return record(row, "user_id")
+
+    @api.post("/api/interviews/{key}/answer")
+    def answer_interview(key: str, input: InterviewAnswer, db: Session = Db, user: User = Student):
+        row = owned(db, Interview, key, user)
+        if input.index < len(row.answers) and row.answers[input.index]["answer"] == input.answer:
+            return record(row, "user_id")
+        if input.index != len(row.answers) or input.index >= len(row.questions):
+            raise HTTPException(409, "Reload your practice session and try again.")
+        feedback = coaching.feedback(input.answer, row.questions[input.index])
+        row.answers = [*row.answers, dict(answer=input.answer, feedback=feedback)]
+        if input.index == 0 and len(row.questions) == 1:
+            second = coaching.question(row.topic, 1)
+            if feedback["missing"]:
+                second["prompt"] += f" In your answer, explain where {feedback['missing'][0]} fits."
+            row.questions = [*row.questions, second]
+        db.commit()
+        return record(row, "user_id")
+
+    @api.post("/api/coach")
+    def coach(input: CoachInput, db: Session = Db, user: User = Student):
+        if input.external_consent and not user.demo and not ai_rate.allow(user.id, settings.ai_limit):
+            raise HTTPException(429, "External coaching reached its request limit.")
+        if user.demo:
+            input.external_consent = False
+        result = coaching.coach(settings, input)
+        audit(db, user, "coach.suggestion", {"provider": result["provider"], "tokens": result["tokens"], "cost": result["cost"]})
+        db.commit()
+        return result
+
+    @api.get("/api/export")
+    def export(db: Session = Db, user: User = Student):
+        own_models = (Assessment, Interview, Audit)
+        data = {model.__tablename__: [record(row, "user_id") for row in db.scalars(select(model).where(model.user_id == user.id))] for model in own_models}
+        return {**data, "account": public_user(user), "profile": get_profile(db, user), "resumes": list_resumes(db, user),
+                "roadmaps": plans(db, user), "applications": applications(db, user)}
+
+    @api.delete("/api/account")
+    def delete_account(response: Response, db: Session = Db, user: User = Student):
+        db.delete(user)
+        db.commit()
+        response.delete_cookie("nexora_session")
+        return {"ok": True}
+
+    return api
+
+
+app = create_app()

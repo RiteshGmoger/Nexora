@@ -1,0 +1,78 @@
+import { ArrowLeft, ArrowRight, ArrowUpRight, Bookmark, BriefcaseBusiness, Check, RefreshCw, Search, Target } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Link, useParams } from 'react-router'
+import { type Application, type Job, type Match, humanDate, send, useAction, useData } from '@/api'
+import { ActionLink, Busy, Empty, Feedback, JobRow, ListingMark, MatchView, PageTitle, SectionTitle, Surface, Wait } from '@/components/shared'
+import { useAccount } from '@/components/workspace'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+
+type Source = {id:string;label:string;url:string;last_success:string|null;error:string|null}
+export function Opportunities() {
+  const {user}=useAccount()
+  const [query,setQuery]=useState('')
+  const [search,setSearch]=useState('')
+  const [employment,setEmployment]=useState('')
+  const [workplace,setWorkplace]=useState('')
+  const [category,setCategory]=useState('')
+  const [order,setOrder]=useState('recent')
+  const [scope,setScope]=useState(user.demo?'demo':'all')
+  const [closed,setClosed]=useState(false)
+  const action=useAction()
+  const source=useData<Source[]>('/sources')
+  const jobs=useData<Job[]>('/jobs?'+new URLSearchParams({q:search,employment,workplace,category,order,scope,show_closed:String(closed)}))
+  useEffect(()=>{const timer=setTimeout(()=>setSearch(query),240);return ()=>clearTimeout(timer)},[query])
+  function refresh() {
+    void action.run(async()=>{
+      const result=await send<{source:string;count:number;error:string|null}[]>('/sources/refresh','POST')
+      source.reload(); jobs.reload()
+      if (!result.length) throw new Error('No public boards are configured.')
+      if(result.every(item=>item.error)) throw new Error('The configured feeds could not be reached. Previously imported listings are still available.')
+    },'Public feeds checked.')
+  }
+  return <div className="stack"><PageTitle title="Opportunities" description="Explore jobs by role, employer and work arrangement. Open live listings at their original source." action={!user.demo&&<Button variant="outline" onClick={refresh} disabled={action.busy}><Busy busy={action.busy}>{!action.busy&&<RefreshCw size={16}/>} Refresh public feeds</Busy></Button>}/>
+    <Feedback error={action.error} message={action.message}/>
+    <Surface className="search-panel"><form role="search" onSubmit={event=>{event.preventDefault();setSearch(query)}}>
+      <label className="search-field"><Search size={17}/><span className="sr-only">Search opportunities</span><Input value={query} onChange={event=>setQuery(event.target.value)} placeholder="Search titles, companies or locations…"/></label>
+      <div className="filter-grid"><label><span id="employment-filter-label">Employment</span><select aria-labelledby="employment-filter-label" value={employment} onChange={event=>setEmployment(event.target.value)}><option value="">Any type</option>{['Internship','Full-time','Part-time','Contract','Temporary','Per diem','Volunteer','Other'].map(type=><option key={type}>{type}</option>)}</select></label>
+        <label>Work arrangement<select value={workplace} onChange={event=>setWorkplace(event.target.value)}><option value="">Any arrangement</option><option>Remote</option><option>Hybrid</option><option>On-site</option></select></label>
+        <label>Category<Input value={category} onChange={event=>setCategory(event.target.value)} placeholder="Any category"/></label>
+        <label>Sort by<select value={order} onChange={event=>setOrder(event.target.value)}><option value="recent">Recently verified</option><option value="match">Best profile match</option><option value="title">Job title</option></select></label>
+      </div><div className="filter-footer"><label>Listing view<select value={scope} onChange={event=>setScope(event.target.value)}><option value="all">All opportunities</option><option value="saved">Saved opportunities</option>{user.demo&&<><option value="demo">Synthetic demo listings</option><option value="live">Published employer listings</option></>}</select></label><label className="check-label"><input type="checkbox" checked={closed} onChange={event=>setClosed(event.target.checked)}/> Include closed listings</label></div>
+    </form></Surface>
+    {source.data?.length? <details className="details source-details"><summary>Public job sources</summary>{source.data.map(item=><p key={item.id}><a href={item.url} target="_blank" rel="noreferrer">{item.label} <ArrowUpRight size={13}/></a> · {item.error||('Last checked '+humanDate(item.last_success))}</p>)}</details>:null}
+    <Wait loading={jobs.loading} error={jobs.error} retry={jobs.reload}>{jobs.data&&<section className="stack"><SectionTitle title={jobs.data.length+(jobs.data.length===1?' opportunity':' opportunities')}/>
+      {jobs.data.length?<Surface className="rows">{jobs.data.map(job=><JobRow key={job.id} job={job}/>)}</Surface>:<Empty title={search||employment||workplace||category?'No opportunities match these filters':'No listings in this view'} action={search||employment||workplace||category?<Button variant="outline" onClick={()=>{setSearch('');setQuery('');setEmployment('');setWorkplace('');setCategory('')}}>Clear filters</Button>:undefined}>{scope==='saved'?'Save a listing from its detail page.':user.demo?'Explore the synthetic catalogue or try another listing view.':'Refresh the configured feeds to import public listings.'}</Empty>}</section>}</Wait>
+  </div>
+}
+export function JobDetail() {
+  const {id}=useParams()
+  const job=useData<Job>('/jobs/'+id)
+  const apps=useData<Application[]>('/applications')
+  const [match,setMatch]=useState<Match|null>(null)
+  const action=useAction()
+  const listing=job.data
+  const tracked=apps.data?.find(item=>item.opportunity_id===id)
+  return <div className="stack"><Link to="/workspace/opportunities" className="back-link"><ArrowLeft size={15}/> Opportunities</Link>
+    <Wait loading={job.loading} error={job.error} retry={job.reload}>{listing&&<>
+      <Surface className="job-detail-hero"><ListingMark company={listing.company}/><PageTitle title={listing.title} description={listing.company+' · '+(listing.location||'Location not specified')}/>
+        <div className="tag-row">{listing.demo&&<Badge variant="outline">Synthetic demo listing</Badge>}<Badge variant="secondary">{listing.employment||'Employment not specified'}</Badge><Badge variant="outline">{listing.status}</Badge></div>
+        <div className="actions">
+          {listing.url&&listing.status==='active'&&<Button render={<a href={listing.url} target="_blank" rel="noreferrer">Open original application <ArrowUpRight size={16}/></a>}/>}
+          {tracked?<ActionLink quiet to={'/workspace/applications?job='+listing.id}><Check size={16}/> {tracked.status} · View tracker</ActionLink>:<Button variant="outline" disabled={action.busy||apps.loading} onClick={()=>void action.run(async()=>{await send('/applications/'+id,'PUT',{});apps.reload()},'Opportunity saved.')}><Bookmark size={16}/> Save opportunity</Button>}
+        </div><Feedback error={action.error} message={action.message}/>
+      </Surface>
+      <div className="content-split"><Surface><SectionTitle title="About the role"/><p className="job-description">{listing.description||'Not specified'}</p>
+        <SectionTitle title="Listed skills"/><div className="tag-row">{[...(listing.requirements.required||[]),...(listing.requirements.preferred||[])].map(item=><Badge key={item} variant="outline">{item}</Badge>)}</div>{!(listing.requirements.required?.length||listing.requirements.preferred?.length)&&<p className="muted">Not specified</p>}
+      </Surface><Surface><SectionTitle title="Listing details"/><dl className="metadata">{[
+        ['Employer',listing.company],['Source',listing.source],['Last verified',humanDate(listing.verified_at)],['Published',humanDate(listing.published)],['Deadline',humanDate(listing.deadline)],['Salary or stipend',listing.salary||'Not specified'],['Work arrangement',listing.workplace||'Not specified'],['Eligible degrees',listing.requirements.degrees?.join(', ')||'Not specified'],['Graduation years',listing.requirements.years?.join(', ')||'Not specified'],['Experience expected',listing.requirements.experience_years==null?'Not specified':listing.requirements.experience_years+' years'],
+      ].map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>{listing.source_error&&<Feedback error={listing.source_error}/>}
+        {listing.source_url&&<a className="text-link" href={listing.source_url} target="_blank" rel="noreferrer">Open publishing source <ArrowUpRight size={14}/></a>}
+      </Surface></div>
+      <Surface><SectionTitle title="Eligibility and skill evidence" action={<Button disabled={action.busy} onClick={()=>void action.run(async()=>setMatch(await send<Match>('/jobs/'+id+'/match','POST')))}><Busy busy={action.busy}><Target size={16}/> {match?'Recheck match':'Check my match'}</Busy></Button>}/>
+        <Feedback error={action.error}/>{match?<><MatchView value={match}/><ActionLink quiet to={'/workspace/gaps?job='+listing.id}>Plan for these skill gaps <ArrowRight size={15}/></ActionLink></>:<p className="muted">Compare the stated requirements with your confirmed profile.</p>}
+      </Surface>
+    </>}</Wait>
+  </div>
+}

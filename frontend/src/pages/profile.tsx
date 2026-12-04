@@ -1,0 +1,82 @@
+import { Download, FileText, Pencil, Plus, Trash2, Upload, UserRound } from 'lucide-react'
+import { useRef, useState, type FormEvent } from 'react'
+import { api, humanDate, lines, send, tags, useAction, useData, type Profile, type ProfileRecord, type Resume } from '@/api'
+import { ActionLink, Busy, Empty, Feedback, PageTitle, SectionTitle, Surface, Wait } from '@/components/shared'
+import { useAccount } from '@/components/workspace'
+import { Input } from '@/components/ui/input'
+import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
+
+type TextFields = 'name'|'university'|'degree'|'branch'|'location'|'preferred_location'|'employment'
+type ListFields = 'education'|'projects'|'experience'|'certifications'|'achievements'|'links'|'interests'|'industries'
+const basic: [TextFields,string][] = [['name','Full name'],['university','College or university'],['degree','Degree'],['branch','Branch or major'],['location','Current location'],['preferred_location','Preferred location'],['employment','Preferred employment type']]
+const extra: [ListFields,string][] = [['education','Additional education'],['projects','Projects'],['experience','Work or internship experience'],['certifications','Certifications'],['achievements','Achievements'],['links','GitHub and portfolio links'],['interests','Career interests'],['industries','Preferred industries']]
+
+function ProfileForm({value,onSubmit,working,review}:{value:Profile;onSubmit:(p:Profile)=>void;working:boolean;review:boolean}) {
+  const [draft,setDraft]=useState(value)
+  const update = <K extends keyof Profile>(key:K,data:Profile[K])=>setDraft(previous=>({...previous,[key]:data}))
+  return <form className="stack" onSubmit={event=>{event.preventDefault();onSubmit({...draft,skills:draft.skills.filter(item=>item.name.trim())})}}>
+    <div className="form-grid">{basic.map(([key,label])=><label key={key}>{label}<Input value={draft[key]} onChange={event=>update(key,event.target.value)} maxLength={key==='name'?100:230} required={key==='name'}/></label>)}
+      <label>Academic year<Input type="number" min={1} max={12} value={draft.academic_year??''} onChange={event=>update('academic_year',event.target.value?Number(event.target.value):null)}/></label>
+      <label>Expected graduation year<Input type="number" min={1950} max={2100} value={draft.graduation_year??''} onChange={event=>update('graduation_year',event.target.value?Number(event.target.value):null)}/></label>
+      <label>Years of experience<Input type="number" min={0} max={80} step="0.5" value={draft.experience_years??''} onChange={event=>update('experience_years',event.target.value?Number(event.target.value):null)}/></label>
+    </div>
+    <div className="form-section"><SectionTitle title="Skills and evidence" action={<Button variant="outline" type="button" onClick={()=>update('skills',[...draft.skills,{name:'',evidence:''}])} disabled={draft.skills.length>=70}><Plus size={16}/> Add skill</Button>}/><p className="muted">Add a project or experience that shows how you used each skill.</p>
+      {draft.skills.map((skill,index)=><div className="skill-form" key={index}>
+        <label>Skill<Input value={skill.name} maxLength={80} onChange={event=>update('skills',draft.skills.map((item,i)=>i===index?{...item,name:event.target.value}:item))}/></label>
+        <label>Evidence<Input value={skill.evidence} maxLength={450} onChange={event=>update('skills',draft.skills.map((item,i)=>i===index?{...item,evidence:event.target.value}:item))}/></label>
+        <Button variant="ghost" type="button" size="icon" aria-label={'Remove skill '+(skill.name||index+1)} onClick={()=>update('skills',draft.skills.filter((_,i)=>i!==index))}><Trash2 size={16}/></Button>
+      </div>)}
+    </div>
+    <details className="details" open={review||undefined}><summary>Projects, experience and preferences</summary><div className="form-grid">
+      {extra.map(([key,label])=><label key={key}>{label}<textarea rows={2} defaultValue={draft[key].join(['interests','industries'].includes(key)?', ':'\n')} onChange={event=>update(key,['interests','industries'].includes(key)?tags(event.target.value):lines(event.target.value))}/></label>)}
+    </div></details>
+    <div className="actions"><Button type="submit" disabled={working}><Busy busy={working}>{review?'Confirm profile from resume':'Save profile'}</Busy></Button>{!review&&<ActionLink to="/workspace/career" quiet>Explore careers</ActionLink>}</div>
+  </form>
+}
+export function ProfilePage() {
+  const {reload:reloadUser}=useAccount()
+  const profile=useData<ProfileRecord>('/profile')
+  const resumes=useData<Resume[]>('/resumes')
+  const action=useAction()
+  const [review,setReview]=useState<Resume|null>(null)
+  const [chosen,setChosen]=useState<File|null>(null)
+  const uploadForm=useRef<HTMLFormElement>(null)
+  const [remove,setRemove]=useState<string|null>(null)
+  function upload(event:FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if(!chosen)return
+    const form=new FormData();form.append('file',chosen)
+    void action.run(async()=>{const row=await api<Resume>('/resumes',{method:'POST',body:form});resumes.reload();setChosen(null);uploadForm.current?.reset();if(row.status!=='failed')setReview(row)},'Resume added to history.')
+  }
+  const record = profile.data
+  const extracted = Object.fromEntries(Object.entries(review?.extracted||{}).filter(([,value])=>Array.isArray(value)?value.length>0:Boolean(value)))
+  const editable = record ? {...record.data,...extracted} : null
+  return <div className="stack"><PageTitle title="My profile & resume" description="Build a profile manually, or review details extracted from a resume."/>
+    <Feedback error={action.error} message={action.message}/>
+    <Surface className="upload-panel"><div className="section-title"><div className="title-icon"><span className="feature-icon purple"><Upload size={20}/></span><div><h2>Resume intake</h2><p>PDF or DOCX, up to 5 MB. Your documents stay private.</p></div></div></div>
+      <form className="upload-form" onSubmit={upload} ref={uploadForm}><label htmlFor="resume-file">Choose a resume</label><Input id="resume-file" type="file" accept=".pdf,.docx" onChange={event=>setChosen(event.target.files?.[0]||null)} /><span className="muted">{chosen?.name}</span><Button type="submit" disabled={!chosen||action.busy}><Busy busy={action.busy}>Upload and parse</Busy></Button></form>
+      <Wait loading={resumes.loading} error={resumes.error} retry={resumes.reload}>{resumes.data&&
+        (resumes.data.length ? <div className="resume-list">{resumes.data.map(row=><div className="resume-row" key={row.id}><FileText size={18}/><div><strong>{row.filename}</strong><small>Version {row.version} · {humanDate(row.created_at)} · {row.status}</small>{row.error&&<Feedback error={row.error}/>}</div>
+          {row.status!=='failed'&&<Button variant="ghost" size="icon" aria-label={'Review '+row.filename} onClick={()=>setReview(row)}><Pencil size={16}/></Button>}
+          <Button variant="ghost" size="icon" aria-label={'Download '+row.filename} render={<a href={'/api/resumes/'+row.id+'/download'}><Download size={16}/></a>}/>
+          {remove===row.id?<Button variant="destructive" size="sm" disabled={action.busy} onClick={()=>void action.run(async()=>{await send('/resumes/'+row.id,'DELETE');setRemove(null);if(review?.id===row.id)setReview(null);resumes.reload()},'Resume removed.')}>Confirm delete</Button>:<Button variant="ghost" size="icon" aria-label={'Delete '+row.filename} onClick={()=>setRemove(row.id)}><Trash2 size={16}/></Button>}
+        </div>)}</div>:<p className="muted">No documents yet. You can continue with the profile form.</p>)}</Wait>
+    </Surface>
+    <Wait loading={profile.loading} error={profile.error} retry={profile.reload}>{editable&&<Surface className="profile-panel">
+      <div className="section-title"><div className="title-icon"><span className="feature-icon mint"><UserRound size={20}/></span><div><h2>{review?'Review extracted details':'Your student profile'}</h2><p>{review?'Confirm only details that accurately describe your experience.':'Education and skills help Nexora explain career recommendations.'}</p></div></div>
+        {review?<Button variant="outline" onClick={()=>setReview(null)}>Cancel review</Button>:<Badge variant="outline">{record?.onboarding_done?'Onboarding complete':'Onboarding started'}</Badge>}</div>
+      <ProfileForm key={(review?.id||'manual')+editable.name+record?.onboarding_done} value={editable} review={!!review} working={action.busy}
+        onSubmit={draft=>void action.run(async()=>{await send(review?'/resumes/'+review.id+'/confirm':'/profile',review?'POST':'PUT',draft);setReview(null);profile.reload();resumes.reload();reloadUser()},'Profile saved.')}/>
+    </Surface>}</Wait>
+  </div>
+}
+export function Settings() {
+  const {user}=useAccount()
+  const [confirm,setConfirm]=useState(false)
+  const action=useAction()
+  return <div className="stack"><PageTitle title="Settings" description="Manage your student data and workspace."/><Feedback error={action.error} message={action.message}/>
+    <Surface><SectionTitle title="Your account"/><p>{user.name}{user.email?' · '+user.email:' · Demo account'}</p><div className="actions"><ActionLink quiet to="/workspace/profile">Correct profile details</ActionLink><Button variant="outline" onClick={()=>void action.run(async()=>{const data=await api('/export');const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));const anchor=document.createElement('a');anchor.href=url;anchor.download='nexora-export.json';anchor.click();setTimeout(()=>URL.revokeObjectURL(url),1000)},'Export downloaded.')}>Download data export</Button></div></Surface>
+    <Surface><SectionTitle title="Delete workspace"/><p>Delete your student profile, resume files, applications, and practice activity.</p>{confirm?<div className="actions"><Button variant="destructive" disabled={action.busy} onClick={()=>void action.run(async()=>{await send('/account','DELETE');location.assign('/')})}>Permanently delete workspace</Button><Button variant="outline" onClick={()=>setConfirm(false)}>Cancel</Button></div>:<Button variant="outline" onClick={()=>setConfirm(true)}>Delete my account</Button>}</Surface>
+  </div>
+}
