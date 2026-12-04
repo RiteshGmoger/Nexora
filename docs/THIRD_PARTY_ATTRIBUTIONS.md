@@ -12,4 +12,4 @@ Nexora runs from this repository. None of the seven sibling clones is imported b
 | PyCasbin | Permission policy evaluation | Installed `pycasbin` and ownership rules in `app/security.py` | The package is required. Preserve its Apache 2.0 licence in distributions. The full clone is unnecessary. |
 | Novu | Notification delivery and inbox | Inbox and acknowledgement patterns in `app/services/reminders.py` and `frontend/src/components/reminder-inbox.tsx` | Nexora implements its own inbox. Novu's open-source portions carry an MIT licence. The clone and service are unnecessary. |
 
-Roamies served as a model-routing reference. Nexora uses HTTP and its own provider module. No Roamies code, credentials or desktop helper are included. [AgentRouter public setup](https://agentrouter.org/docs/pi.html)
+Roamies served as a model-routing reference. Nexora uses HTTP and the official Claude Agent SDK in a text-only server helper for the Roamies-style route. No Roamies source code or credentials are included. [AgentRouter public setup](https://agentrouter.org/docs/pi.html)

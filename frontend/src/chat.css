@@ -197,3 +197,65 @@
 .ai-setup .provider-choice {width:auto;max-width:100%;flex-shrink:0}
 
 .chat-job-details h4 {margin:0;font-weight:650;font-size:.86rem}
+
+.chat-shell,.guest-chat {--ink:#162539;--subtle:#58697b;--soft:#edf4f9;--line:#dbe5ed;--theme-color:#176d56;--theme-color-hover:#10533f;background:#f4f8fc}
+.chat-shell .brand-mark,.guest-chat .brand-mark {background:#176d56;border-color:#176d56}
+.chat-site-header {padding-inline:clamp(16px,4vw,64px);min-height:67px}
+.chat-header-actions>a {font-weight:570}
+.career-chat {background:#f6f9fd}
+.chat-setup {padding:8px clamp(16px,4vw,64px);gap:6px;background:#fafcfe}
+.chat-setup:has(.ai-connected):not(:has(.feedback)) {justify-items:end;padding-block:4px}
+.ai-setup {padding:12px 14px;background:#f1f7fb;border-color:#dce9f2;border-radius:13px}
+.ai-setup .setup-icon {background:#dcece8}
+.ai-setup form input {max-width:375px}
+.chat-welcome-icon {display:none}
+.chat-center {width:min(720px,calc(100% - 36px))}
+.chat-welcome h1 {font-size:clamp(2rem,4.3vw,3.45rem);letter-spacing:-.055em;line-height:1.03}
+.chat-welcome p {max-width:520px;margin:10px auto 0;font-size:1rem}
+.chat-suggestions {margin-top:16px}
+.chat-suggestions [data-slot=button] {background:#fff;color:#25455f;border-color:#d8e5ed;border-radius:9px;min-height:39px}
+.chat-suggestions svg {color:#176d56}
+.chat-conversation:focus-visible,.chat-results:focus-visible {outline-offset:-3px}
+.chat-composer {border-color:#ccdbe7;box-shadow:0 9px 28px #25496c10;padding:7px 8px;border-radius:17px}
+.chat-composer-dock {background:#f7fafc;border-color:#e0eaf2}
+.chat-input-row {align-items:center}
+.chat-composer textarea {min-height:52px;max-height:118px;padding-block:10px;background:transparent}
+.attachment-control {position:relative;align-self:end}
+.attachment-control>button {color:#32556d;background:#edf4f8;border-radius:9px}
+.attachment-menu {z-index:10;position:absolute;bottom:calc(100% + 8px);left:0;padding:5px;background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 26px #1f374126;min-width:190px;display:grid}
+.attachment-menu [data-slot=button] {justify-content:flex-start;margin:0}
+.reply-attachment {margin-top:9px}
+.chat-transcript {gap:18px}
+.chat-message.user {background:#e7eff8;border-color:#dce8f3}
+.chat-results {background:#f1f6fa;border-color:#dce7ef}
+.results-heading {background:#f1f6fa;color:#203c54}
+.results-heading>svg {color:#21765d}
+.chat-job,.chat-job-details {border-color:#dce6ee;border-radius:14px;box-shadow:0 2px 8px #294a6b08}
+.chat-job {padding:15px}
+.job-pick {color:#234f74;background:#e6eff9}
+.job-title-link {font:inherit;text-align:left;font-weight:670;color:#203a52}
+.job-title-link:hover {color:#176d56;text-decoration:underline;text-underline-offset:3px}
+.chat-job-source {color:#516b7e}
+.document-review {display:grid;gap:11px;background:#fff;border:1px solid #d6e3ee;border-radius:16px;padding:15px;box-shadow:0 8px 24px #25496c0e}
+.document-review>header {display:grid;grid-template-columns:38px 1fr auto;gap:9px;align-items:center}
+.document-mark {height:36px;width:36px;display:grid;place-items:center;background:#e9f2fb;color:#255b7d;border-radius:9px}
+.document-review h2 {font-size:1.05rem}
+.document-review header p,.document-review>p {color:var(--subtle);font-size:.82rem;overflow-wrap:anywhere}
+.document-fields,.document-grid {display:grid;gap:9px}
+.document-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+.document-fields details>summary {padding:5px 0;color:#305677;font-size:.82rem;font-weight:620}
+.document-fields details[open]>summary {margin-bottom:6px}
+.document-fields .actions {padding-top:2px}
+.pending-change .chat-job-facts dt {text-transform:capitalize}
+.workspace .next-panel.surface {background:#1d3b4d;color:#f4fafb;border-color:#31576c}
+.workspace .next-art {display:none}
+.public .floating-card:hover {background:#f5f9fc;border-color:#d2e2ed;box-shadow:0 8px 24px #243f5618}
+@media(max-width:740px) {
+  .chat-site-header {min-height:55px}
+  .chat-setup {padding-inline:11px}
+  .chat-center {width:calc(100% - 26px)}
+  .chat-welcome h1 {font-size:clamp(1.8rem,7.5vw,2.75rem)}
+  .chat-welcome p {font-size:.9rem}
+  .chat-composer textarea {min-height:44px}
+  .chat-results .chat-job {padding:12px}
+}

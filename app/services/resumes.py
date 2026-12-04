@@ -101,6 +101,14 @@ def extract(filename, data, parser):
         achievements=(sections.get("achievements") or sections.get("awards") or [])[:12], links=links)
 
 
+def extract_certificate(filename, data, parser):
+    text = document_text(filename, data, parser)
+    candidates = [line.strip() for line in text.splitlines() if 5 <= len(line.strip()) <= 160]
+    if not candidates:
+        raise ValueError("No readable text found. Upload a text-based certificate.")
+    return {"certificate_lines": candidates[:20]}
+
+
 def example_docx(name):
     from xml.sax.saxutils import escape
 

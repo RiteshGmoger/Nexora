@@ -3,6 +3,6 @@
 var/
 __pycache__/
 .pytest_cache/
-frontend/node_modules/
+node_modules/
 frontend/dist/
 test-output/

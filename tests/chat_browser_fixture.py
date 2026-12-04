@@ -15,6 +15,8 @@ def complete(key, messages, **_):
     if messages[0]["content"].startswith("Return JSON for a resume"):
         return {"name": "UI Student", "degree": "BCA"}
     text = json.loads(messages[-1]["content"])["message"].lower()
+    if "btech" in text:
+        return {"action":"profile_update","profile_patch":{"degree":"BTech","branch":"CSE"}}
     if "which city" in text:
         return {"action": "ask", "question": "Which city should I search in?"}
     if "i applied today" in text:

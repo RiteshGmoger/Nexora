@@ -10,8 +10,8 @@ Nexora reads a confirmed profile, searches public employer listings and turns ga
 
 | Student action | What Nexora does | What the student receives |
 |---|---|---|
-| Create an account and choose **Enter details manually** | Saves only the details entered, such as BTech, CSE, 2027 and Python | A reusable student profile |
-| Choose **Upload resume** and review a PDF or DOCX | Reads local text and extracts likely fields. **Read with DeepSeek** sends the text to the selected AI provider for a second draft | Editable education, skills, projects, work history, certificates, achievements and links |
+| Create an account and choose **Tell you about me** in chat | Asks one question at a time and saves only confirmed details, such as BTech, CSE, 2027 and Python | A reusable student profile |
+| Use **+ → Upload resume** in chat and review a PDF or DOCX | Reads local text and extracts likely fields. **Read with AI** sends the text to the selected AI provider for a second draft | Editable education, skills, projects, work history, certificates, achievements and links |
 | “I like maths and programming. What careers fit?” | Uses profile interests and skills to rank relevant career directions, then explains them | Options such as software engineering, backend, quant development, quant research, data, AI, cybersecurity, cloud, fintech and research |
 | “Find C++ internships in Bengaluru” | Interprets the role, skills and region and filters public listings | Jobs on the right, with source, requirements, pay and deadline when published |
 | “Only show internships in the US” | Refines the saved search | A new results list while the existing chat stays open |
@@ -28,7 +28,7 @@ Nexora reads a confirmed profile, searches public employer listings and turns ga
 | “Remind me about the interview on 11 December 2026” | Saves the date for the selected job if it is current or future | A private in-app reminder when due |
 | “Check my public project links” | Looks up linked public GitHub repositories | Repository name, language if published, and a source link. Authorship remains unverified. |
 
-You can use profile, job browsing, local exercises and saved student tools before enabling the chatbot. Open **Tools** for those screens. The [interactive showcase](http://127.0.0.1:5173/showcase) uses labelled synthetic data.
+You can attach and review documents, browse jobs, run local exercises and open saved student tools before enabling the chatbot. Open **Tools** for those screens. The [interactive showcase](http://127.0.0.1:5173/showcase) uses labelled synthetic data.
 
 ## C. How the application works
 
@@ -60,7 +60,7 @@ A laptop keeps chat on the left and jobs on the right. On a phone, choose **Chat
 
 1. **Register.** Nexora validates the email and password, hashes the password with scrypt, creates a private profile and sends an HttpOnly session cookie.
 2. **Upload.** The server checks type and file size, stores an owned copy, and uses a per-student SHA-256 hash to detect repeat files.
-3. **Read and confirm.** Poppler extracts readable PDF text. The DOCX parser reads document XML. Optional DeepSeek extraction creates a second structured draft. A student checks, edits and explicitly confirms it before Nexora changes the saved profile.
+3. **Read and confirm.** Poppler extracts readable PDF text. Certificates can also be attached from chat and kept with a student-confirmed title. The DOCX parser reads document XML. Optional DeepSeek extraction creates a second structured draft. A student checks, edits and explicitly confirms it before Nexora changes the saved profile.
 4. **Request a search.** Chat sends relevant profile fields, recent conversation, selected job and current filters to the selected AI provider. The server validates the proposed action.
 5. **Fetch and filter.** Nexora refreshes stale public feeds, filters stored opportunities and reports source failures. An unavailable board retains prior records.
 6. **Save a job.** The application tracker links a student and a listing. Saving the same job reuses the record.
@@ -111,7 +111,7 @@ The model helps with natural English, career guidance, explanation, resume extra
 
 Python owns dates, permission checks, matching weights, filters, URL rules, progress state and writes. Appending a proposed stage change does not submit an application. An explicit confirmation tied to the current proposal is required to update the tracker.
 
-Nexora sends bounded recent context and relevant profile fields. Email and account passwords are not included in ordinary chat context. A resume review sends document text only when the student selects **Read with DeepSeek**. **What I checked** contains actual sources and checks. It does not display private model reasoning.
+Nexora sends bounded recent context and relevant profile fields. Email and account passwords are not included in ordinary chat context. A resume review sends document text only when the student selects **Read with AI**. **What I checked** contains actual sources and checks. It does not display private model reasoning.
 
 If a provider is unavailable, the app preserves prior chat, shows the failure and allows retry or reconnection. A search already finished by Python can still show results when only the written response fails. Local student tools remain usable. Resetting or changing a provider does not delete the conversation.
 
@@ -162,7 +162,7 @@ NEXORA_UI_PORT=5175 NEXORA_API_PORT=8089 NEXORA_PUBLIC_ORIGIN=http://localhost:5
 
 Open `http://127.0.0.1:5175` with that command. In an HTTPS deployment set the exact origin and use secure cookies.
 
-**Connect the AI.** Sign in. Choose **DeepSeek** for a direct key or **AgentRouter** for an AgentRouter key. Paste it into the app and select **Connect**. It tests the reply and shows **AI Connected** only on success. Change or remove it using the settings icon. AgentRouter uses `https://agentrouter.org/v1/chat/completions` and defaults to `deepseek-v4-flash`. If your account lists `deepseek-v4.1-flash`, choose **DeepSeek V4.1 Flash** in the AgentRouter form. The operator can also set the default model in `.env`. Use the official provider access settings when a request is refused.
+**Connect the AI.** Sign in. Choose **DeepSeek** for a direct key or **AgentRouter** for an AgentRouter key. Use **Claude Code (Roamies)** with the model listed in your account when your key is configured for that route. Paste it into the app and select **Connect**. It tests the reply and shows **AI Connected** only on success. Change or remove it using the settings icon. AgentRouter supports three documented routes. **Claude Code (Roamies)** uses the Claude Agent SDK with `https://agentrouter.org`. **Anthropic Messages** uses `/v1/messages`. **OpenAI compatible** uses `/v1/chat/completions`. The Roamies option defaults to V4.1 Flash. Other routes default to V4 Flash. `./start` installs the SDK. No demo key is required. The provider can restrict which routes and models a token can use. Use the official provider access settings when a request is refused.
 
 **Back up the database.** From the project root, make an SQLite online backup with private permissions:
 
@@ -188,7 +188,7 @@ Use a separate filename for each backup. For production or custom database paths
 **Live demonstration.**
 
 1. Open Nexora and sign in with a test student account. Connect an authorised provider key before presenting.
-2. Select **Enter details manually**. Use Asha, BTech, CSE, 2027, Bengaluru, Python and one genuine example.
+2. Select **Tell you about me** or attach a resume. Use Asha, BTech, CSE, 2027, Bengaluru, Python and one genuine example.
 3. Return to chat and type “Find internships in Bengaluru.” Use “Find internships in the US” if the first result set is sparse.
 4. Open **What I checked**, then choose **View details** on a result. Explain the difference between the board timestamp and an application-page check.
 5. Click **Ask AI** and type “Can I apply? Explain which skills I should practise first.”
@@ -226,7 +226,7 @@ Use a separate filename for each backup. For production or custom database paths
 | 12 | How do you find duplicates? | Matching source IDs and normalised URLs identify repeated records. |
 | 13 | What if the listing has no deadline? | The app says Not listed. |
 | 14 | How do you parse resumes? | Poppler and DOCX XML read the text. Rules or the configured AI form an editable draft. |
-| 15 | Can I use it without a resume? | Yes. Enter details manually and save only the fields you know. |
+| 15 | Can I use it without a resume? | Yes. Tell the chatbot your details and confirm the fields you want to save. |
 | 16 | Who decides whether extracted details are right? | The student checks and confirms the draft. |
 | 17 | How do you check eligibility? | Compare explicitly stated employer requirements with known student details. |
 | 18 | What if my profile is incomplete? | Ask a relevant question or show the condition as unknown. |
@@ -244,7 +244,7 @@ Use a separate filename for each backup. For production or custom database paths
 | 30 | What goes to the AI provider? | Relevant chat context and profile details. Resume text goes only when the review action is chosen. |
 | 31 | What if the model fails? | Nexora reports the error and preserves chat. Local student tools still work. |
 | 32 | How do you prevent invented facts? | Strict filters and backend validation handle decisions. The model receives source facts and links are attached by the app. |
-| 33 | What did you verify live? | Employer feeds, application URLs with recorded outcomes, and provider rejection with an invalid key. Successful AI inference requires an authorised key. |
+| 33 | What did you verify live? | Eleven employer feeds, individual application URLs and a real chat search using AgentRouter through Claude Code. The search returned three Bengaluru internships. Live AI also saved a 30-day plan and returned mock interview feedback. |
 | 34 | What is the main difference? | One workflow connects a confirmed student profile and a real listing to a specific preparation plan. |
 | 35 | What would you improve first? | Broader verified India coverage, stronger evidence checks and safer handling when providers are unavailable. |
 
@@ -254,7 +254,7 @@ Employer coverage depends on configured public boards. Adzuna is absent and woul
 
 Local PDF reading needs selectable text. Scanned pages, two-column layouts and unusual DOCX designs can require manual correction or optional Docling model assets. The AI can make mistakes, especially about unusual job language or technical answers.
 
-Short assessments cover a small set of topics. GitHub metadata cannot establish skill or identity. Independent credential verification is outside this release. Historic interview reports depend on authorised public access and may be sparse. The mock interview uses AI feedback with no arbitrary code execution. Do not submit private company content to it.
+Short assessments cover a small set of topics. GitHub metadata cannot establish skill or identity. Independent credential verification is outside this release. Historic interview reports depend on authorised public access. The Reddit route was not verified with live credentials. The mock interview uses AI feedback with no arbitrary code execution. Do not submit private company content to it.
 
 Applications are manually submitted on company websites. Reminders appear inside Nexora. Deployments need HTTPS, private backups, appropriate network access and operations monitoring. The supported local database is SQLite. Model and Reddit requests require the user's or operator's authorised provider access.
 

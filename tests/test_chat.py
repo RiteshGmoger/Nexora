@@ -206,4 +206,86 @@ def test_agentrouter_encryption_and_transport(tmp_path, monkeypatch):
         key = deepseek.KeyStore(settings).get(user)
         assert key.key == secret
         assert list(deepseek.stream(key,[{"role":"user","content":"Hi"}])) == ["Hello"]
-        assert calls == ["/v1/chat/completions"] * 3
+        assert calls == ["/v1/chat/completions"] * 2
+
+
+def test_chat_profile_draft_and_certificate_stay_private(tmp_path, monkeypatch):
+    settings = Settings(database_url=f"sqlite:///{tmp_path / 'app.sqlite3'}")
+    monkeypatch.setattr(deepseek, "test_connection", lambda key: None)
+    monkeypatch.setattr(deepseek, "complete", lambda *args, **kwargs:
+                        {"action": "profile_update", "profile_patch": {"degree": "BTech", "branch": "CSE", "experience_years": 0}})
+    with TestClient(create_app(settings)) as client:
+        assert register(client).is_success
+        assert client.put("/api/chat/connection", json={"key":"fixture-key-only"}).is_success
+
+        def ask(message, **options):
+            result = client.post("/api/chat", json={"message": message, **options})
+            assert result.is_success, result.text
+            return json.loads(result.text.splitlines()[-1])
+
+        start = ask("Help me set up my profile", focus="profile")
+        assert start["messages"][-1]["attachment"] == "resume"
+        proposal = ask("BTech CSE and no experience")["pending"]
+        assert proposal["kind"] == "profile"
+        assert not client.get("/api/profile").json()["onboarding_done"]
+        confirmed = ask("Confirm", confirm="approve", confirmation_id=proposal["id"])
+        assert "What year will you graduate?" in confirmed["messages"][-1]["content"]
+        assert client.get("/api/profile").json()["data"]["experience_years"] == 0
+
+        data = resumes.example_docx("Test Student")
+        certificate = client.post("/api/resumes?kind=certificate", files={"file":("certificate.docx",data)}).json()
+        assert certificate["kind"] == "certificate" and certificate["extracted"]["certificate_lines"]
+        assert client.post(f"/api/resumes/{certificate['id']}/confirm", json={}).status_code == 422
+        confirm = f"/api/resumes/{certificate['id']}/confirm-certificate"
+        with TestClient(create_app(settings)) as second:
+            assert register(second,"other@example.test").is_success
+            assert second.post(confirm,json={"title":"Python course"}).status_code == 404
+        assert client.post(confirm,json={"title":"Python course"}).is_success
+        saved = client.get("/api/profile").json()["data"]
+        assert saved["certifications"] == ["Python course"]
+        assert saved["degree"] == "BTech"
+
+
+def test_agentrouter_messages_transport(monkeypatch):
+    calls = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        calls.append(request.url.path)
+        assert request.headers["anthropic-version"] == "2023-06-01"
+        assert body["system"] == "Return JSON."
+        assert body["messages"] == [{"role":"user","content":"Test"}]
+        if body.get("stream"):
+            return httpx.Response(200, content=(
+                'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Hello"}}\n\n'
+                'data: {"type":"message_stop"}\n\n'))
+        return httpx.Response(200,json={"content":[{"type":"text","text":'{"ok":true}'}]})
+
+    factory = httpx.Client
+    monkeypatch.setattr(deepseek.httpx,"Client",lambda **kwargs: factory(transport=httpx.MockTransport(handler), **kwargs))
+    credential = deepseek.Credential("fixture-test-key","agentrouter","deepseek-v4.1-flash","messages")
+    messages = [{"role":"system","content":"Return JSON."},{"role":"user","content":"Test"}]
+    assert deepseek.complete(credential,messages,structured=True) == {"ok":True}
+    assert list(deepseek.stream(credential,messages)) == ["Hello"]
+    assert calls == ["/v1/messages"] * 2
+
+
+def test_roamies_route_uses_only_configured_helper_and_key(monkeypatch, tmp_path):
+    from app.services import router_claude
+
+    credential = deepseek.Credential("fixture-test-key","agentrouter","deepseek-v4.1-flash","claude")
+    (tmp_path / "node_modules" / "@anthropic-ai" / "claude-agent-sdk").mkdir(parents=True)
+    monkeypatch.setattr(router_claude,"PROVIDER",tmp_path)
+    monkeypatch.setattr(router_claude.shutil,"which",lambda _: "/test/node")
+    monkeypatch.setenv("OTHER_SECRET","should not be forwarded")
+
+    def helper(args, **kwargs):
+        assert args == ["/test/node",str(tmp_path / "query.mjs")]
+        assert kwargs["env"]["ANTHROPIC_BASE_URL"] == "https://agentrouter.org"
+        assert kwargs["env"]["ANTHROPIC_AUTH_TOKEN"] == credential.key
+        assert "OTHER_SECRET" not in kwargs["env"] and credential.key not in kwargs["input"]
+        assert json.loads(kwargs["input"])["model"] == credential.model
+        return router_claude.subprocess.CompletedProcess(args,0,'{"result":"{\\"ok\\":true}"}',"")
+
+    monkeypatch.setattr(router_claude.subprocess,"run",helper)
+    assert deepseek.complete(credential,[{"role":"user","content":"Test"}],structured=True) == {"ok":True}

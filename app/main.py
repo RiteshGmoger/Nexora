@@ -7,6 +7,7 @@ import logging
 from pathlib import Path
 import secrets
 from threading import Lock
+from typing import Literal
 from urllib.parse import quote
 
 import httpx
@@ -29,7 +30,7 @@ from app.db.models import (
 )
 from app.db.seed_demo import PERSONAS, copy_workspace, demo_email, seed
 from app.schemas import (
-    ApplicationInput, CareerInput, CoachInput, InterviewAnswer, InterviewStart, Login, PlanInput,
+    ApplicationInput, CareerInput, CertificateInput, CoachInput, InterviewAnswer, InterviewStart, Login, PlanInput,
     ProfileData, Register, ReminderRead, TaskInput,
 )
 from app.security import RateLimit, password_hash, password_matches, student_policy, token_digest
@@ -56,7 +57,7 @@ def job_dict(job, source):
 
 
 def resume_dict(row):
-    return record(row, "content", "sha256", "user_id")
+    return {**record(row, "content", "sha256", "user_id"), "kind": row.kind or "resume"}
 
 
 def selected_role(key):
@@ -286,6 +287,9 @@ def create_app(settings=None):
 
     @api.put("/api/profile")
     def update_profile(input: ProfileData, db: Session = Db, user: User = Student):
+        return save_profile(input, db, user)
+
+    def save_profile(input, db, user, *, commit=True):
         if input.target:
             selected_role(input.target)
         profile = profile_of(db, user)
@@ -294,7 +298,8 @@ def create_app(settings=None):
         if input.name:
             user.name = input.name
         audit(db, user, "profile.updated")
-        db.commit()
+        if commit:
+            db.commit()
         return record(profile, "user_id")
 
     @api.get("/api/resumes")
@@ -302,20 +307,21 @@ def create_app(settings=None):
         return [resume_dict(row) for row in db.scalars(select(Resume).where(Resume.user_id == user.id).order_by(Resume.version.desc()))]
 
     @api.post("/api/resumes", status_code=201)
-    def upload(file: UploadFile = File(...), db: Session = Db, user: User = Student):
+    def upload(file: UploadFile = File(...), kind: Literal["resume", "certificate"] = "resume", db: Session = Db, user: User = Student):
         filename = Path((file.filename or "").replace("\\", "/")).name
         if len(filename) > 200 or Path(filename).suffix.lower() not in {".pdf", ".docx"}:
-            raise HTTPException(415, "Upload a PDF or DOCX resume.")
+            raise HTTPException(415, "Upload a PDF or DOCX resume or certificate.")
         content = file.file.read(resumes.MAX_FILE + 1)
         if not content or len(content) > resumes.MAX_FILE:
             raise HTTPException(413, "Choose a file between 1 byte and 5 MB.")
-        checksum = hashlib.sha256(content).hexdigest()
+        checksum = hashlib.sha256(content if kind == "resume" else b"certificate\0" + content).hexdigest()
         existing = db.scalar(select(Resume).where(Resume.user_id == user.id, Resume.sha256 == checksum))
         if existing:
             return resume_dict(existing)
-        row = Resume(user_id=user.id, filename=filename, sha256=checksum, content=content, status="review")
+        row = Resume(user_id=user.id, filename=filename, sha256=checksum, content=content, status="review", kind=kind)
         try:
-            row.extracted = resumes.extract(filename, content, settings.parser)
+            parse = resumes.extract if kind == "resume" else resumes.extract_certificate
+            row.extracted = parse(filename, content, settings.parser)
         except (ValueError, RuntimeError) as exc:
             row.status = "failed"
             row.error = str(exc)
@@ -341,7 +347,9 @@ def create_app(settings=None):
     def confirm_resume(key: str, input: ProfileData, db: Session = Db, user: User = Student):
         row = owned(db, Resume, key, user)
         if row.status == "failed":
-            raise HTTPException(409, "Use the manual profile or upload a readable document.")
+            raise HTTPException(409, "Upload a readable document or tell Nexora the details in chat.")
+        if row.kind == "certificate":
+            raise HTTPException(422, "Review this certificate in chat.")
         if input.target:
             selected_role(input.target)
         profile = profile_of(db, user)
@@ -350,7 +358,29 @@ def create_app(settings=None):
         if input.name:
             user.name = input.name
         row.status = "confirmed"
+        chat_row = db.get(ChatWorkspace, user.id)
+        incomplete = not (profile.data.get("graduation_year") and profile.data.get("skills"))
+        if not chat_row and incomplete:
+            db.add(ChatWorkspace(user_id=user.id, state={"profile_flow": True}))
+        elif chat_row and bool(chat_row.state.get("profile_flow")) != incomplete:
+            chat_row.state = {**chat_row.state, "profile_flow": incomplete}
+            chat_row.revision += 1
         audit(db, user, "resume.confirmed", {"version": row.version})
+        db.commit()
+        return record(profile, "user_id")
+
+    @api.post("/api/resumes/{key}/confirm-certificate")
+    def confirm_certificate(key: str, input: CertificateInput, db: Session = Db, user: User = Student):
+        row = owned(db, Resume, key, user)
+        if row.kind != "certificate" or row.status == "failed":
+            raise HTTPException(422, "Enter the name shown on a readable certificate.")
+        profile = profile_of(db, user)
+        entries = list(dict.fromkeys([*profile.data.get("certifications", []), input.title]))
+        if len(entries) > 24:
+            raise HTTPException(422, "Your profile already has 24 certificates.")
+        profile.data = {**profile.data, "certifications": entries}
+        row.status = "confirmed"
+        audit(db, user, "certificate.confirmed", {"version": row.version})
         db.commit()
         return record(profile, "user_id")
 
@@ -654,7 +684,7 @@ def create_app(settings=None):
 
     install_chat(api, engine=engine, settings=settings, Db=Db, Student=Student, profile_of=profile_of,
                  visible_job=visible_job, job_dict=job_dict, owned=owned, write_application=track_application,
-                 create_plan=create_study_plan, refresh_lock=refresh_lock)
+                 create_plan=create_study_plan, refresh_lock=refresh_lock, save_profile=save_profile)
     return api
 
 

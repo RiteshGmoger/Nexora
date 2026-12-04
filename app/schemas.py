@@ -100,6 +100,10 @@ class ApplicationInput(BaseModel):
         return items
 
 
+class CertificateInput(BaseModel):
+    title: Short = Field(min_length=2, max_length=200)
+
+
 class ReminderRead(BaseModel):
     key: str = Field(pattern=r"^[a-f0-9]{64}$")
 
@@ -123,6 +127,7 @@ class InterviewAnswer(BaseModel):
 class DeepSeekInput(BaseModel):
     provider: Literal["deepseek", "agentrouter"] = "deepseek"
     model: Literal["deepseek-v4-flash", "deepseek-v4.1-flash"] | None = None
+    route: Literal["openai", "messages", "claude"] = "openai"
     key: str = Field(min_length=10, max_length=256, pattern=r"^[A-Za-z0-9_-]+$")
 
 
@@ -131,6 +136,7 @@ class ChatInput(BaseModel):
     job_id: Short | None = None
     confirm: Literal["approve", "cancel"] | None = None
     confirmation_id: str | None = Field(None, pattern=r"^[a-f0-9]{32}$")
+    focus: Literal["profile", "stretch", "skills", "interview", "plan"] | None = None
 
     @field_validator("message")
     @classmethod
@@ -156,7 +162,7 @@ class SearchFilters(BaseModel):
 
 
 class ChatIntent(BaseModel):
-    action: Literal["ask", "search", "career", "job", "compare", "prepare", "interview", "resume", "project", "plan", "applications", "save", "reminder", "evidence", "apply", "update_application", "mock_interview", "assess_skill"]
+    action: Literal["ask", "search", "career", "job", "compare", "prepare", "interview", "resume", "project", "plan", "applications", "save", "reminder", "evidence", "apply", "update_application", "mock_interview", "assess_skill", "profile_update"]
     question: Short | None = None
     assumptions: list[Short] = Field(default_factory=list, max_length=8)
     filters: SearchFilters = Field(default_factory=SearchFilters)
@@ -174,3 +180,6 @@ class ChatIntent(BaseModel):
     interview_topic: Short | None = None
     reminder_date: date | None = Field(None, alias="date")
     reminder_type: Literal["follow-up", "assessment", "interview"] | None = None
+
+    profile_patch: dict = Field(default_factory=dict, max_length=15)
+    attachment: Literal["resume", "certificate"] | None = None

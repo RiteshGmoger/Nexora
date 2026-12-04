@@ -30,7 +30,7 @@ def event(kind, **data):
     return json.dumps({"type": kind, **data}, ensure_ascii=False, default=str) + "\n"
 
 
-def install(api, *, engine, settings, Db, Student, profile_of, visible_job, job_dict, owned, write_application, create_plan, refresh_lock):
+def install(api, *, engine, settings, Db, Student, profile_of, visible_job, job_dict, owned, write_application, create_plan, refresh_lock, save_profile):
     keys = deepseek.KeyStore(settings)
     api.state.deepseek_keys = keys
     rate = RateLimit()
@@ -43,28 +43,29 @@ def install(api, *, engine, settings, Db, Student, profile_of, visible_job, job_
     def connection(user=Student):
         item = keys.get(user.id)
         return {"connected": bool(item), "model": item.model if item else deepseek.MODEL,
-                "provider": item.provider if item else None}
+                "provider": item.provider if item else None, "route": item.route if item else None}
 
     @api.put("/api/chat/connection")
     def connect(input: DeepSeekInput, user=Student):
         if not rate.allow("key:" + user.id, 6):
             raise HTTPException(429, "Too many connection attempts. Try again in a minute.")
         model = (input.model or settings.agentrouter_model) if input.provider == "agentrouter" else deepseek.MODEL
-        item = deepseek.Credential(input.key, input.provider, model)
+        item = deepseek.Credential(input.key, input.provider, model, input.route if input.provider == "agentrouter" else "openai")
         key = item if item.provider == "agentrouter" else item.key
-        deepseek.test_connection(key)
         if item.provider == "agentrouter":
             proof = deepseek.complete(key, [chat.pack_message("system", "Return a JSON object with a boolean field named ok."),
                                            chat.pack_message("user", 'Return {"ok":true} as JSON.')], structured=True, max_tokens=48)
             if proof.get("ok") is not True:
                 raise deepseek.ProviderError("AgentRouter did not return the expected structured reply. Check your model access.")
+        else:
+            deepseek.test_connection(key)
         keys.set(user.id, item)
         return connection(user)
 
     @api.delete("/api/chat/connection")
     def disconnect(user=Student):
         keys.remove(user.id)
-        return {"connected": False, "model": deepseek.MODEL, "provider": None}
+        return {"connected": False, "model": deepseek.MODEL, "provider": None, "route": None}
 
     def key_for(user):
         key = keys.get(user.id)
@@ -119,6 +120,8 @@ def install(api, *, engine, settings, Db, Student, profile_of, visible_job, job_
     def ai_draft(job_id: str, db=Db, user=Student):
         key = key_for(user)
         row = owned(db, Resume, job_id, user)
+        if row.kind == "certificate":
+            raise HTTPException(422, "Review certificates as supporting documents in chat.")
         try:
             text = resumes.document_text(row.filename, row.content, settings.parser).strip()[:22000]
         except ValueError as exc:
@@ -158,9 +161,28 @@ and evidence (a short resume excerpt or empty string). Leave unknown fields out.
             active = state.get("practice")
             if input.confirm or active:
                 decision = ChatIntent(action="ask")
+            elif input.focus == "profile":
+                state["profile_flow"] = True
+                decision = ChatIntent(action="ask", question="What are you studying? Tell me your degree and branch, or attach a resume.",
+                                      attachment="resume")
+            elif input.focus == "stretch" and selected:
+                if profile.get("skills") or profile.get("assessed_skills"):
+                    decision = ChatIntent(action="search")
+                else:
+                    decision = ChatIntent(action="ask", question="What is one skill you already know? You can also attach a resume.",
+                                          attachment="resume")
+            elif input.focus in {"interview", "skills", "plan"} and selected:
+                decision = ChatIntent(action={"interview":"mock_interview", "skills":"prepare", "plan":"plan"}[input.focus])
             else:
-                decision = chat.intent(key, message, history, safe_profile, state.get("filters", {}), supplied,
-                                       {"title": selected.title, "company": selected.company} if selected else None)
+                if message.casefold().strip(" .!") in {"stop profile", "skip profile", "stop questions"}:
+                    state.pop("profile_flow", None)
+                    decision = ChatIntent(action="ask", question="Okay. What kind of job or preparation would you like help with?")
+                else:
+                    decision = chat.intent(key, message, history, safe_profile, state.get("filters", {}), supplied,
+                                       {"title": selected.title, "company": selected.company} if selected else None,
+                                       collecting_profile=bool(state.get("profile_flow")))
+            if decision.action in {"search", "career"}:
+                state.pop("profile_flow", None)
             state["selected"] = selection
             if decision.references:
                 references = list(dict.fromkeys(ids[i - 1] for i in decision.references if i <= len(ids)))
@@ -177,19 +199,31 @@ and evidence (a short resume excerpt or empty string). Leave unknown fields out.
             if input.confirm:
                 pending = state.get("pending")
                 if not pending:
-                    follow_up = "There is no pending application change."
+                    follow_up = "There is no pending change."
                 elif input.confirmation_id != pending.get("id"):
-                    raise HTTPException(409, "This application change is newer. Reload chat and review it again.")
+                    raise HTTPException(409, "This change is newer. Reload chat and review it again.")
                 elif input.confirm == "cancel":
                     state.pop("pending", None)
+                    state.pop("profile_flow", None)
                     follow_up = "I cancelled the change."
                 else:
-                    job_id = pending["job_id"]
-                    fields = pending["fields"]
-                    result = write_application(job_id, ApplicationInput.model_validate(fields), db, user, commit=False)
+                    if pending.get("kind") == "profile":
+                        before = profile_of(db, user).data
+                        saved = save_profile(ProfileData.model_validate({**before, **pending["fields"]}), db, user, commit=False)
+                        profile = saved["data"]
+                        follow_up = "I saved those details. What would you like to find or prepare for?"
+                        if state.get("profile_flow"):
+                            if not profile.get("graduation_year"):
+                                follow_up = "I saved those details. What year will you graduate?"
+                            elif not profile.get("skills"):
+                                follow_up = "I saved those details. What is one skill you have used in class or in a project?"
+                            else:
+                                state.pop("profile_flow", None)
+                    else:
+                        result = write_application(pending["job_id"], ApplicationInput.model_validate(pending["fields"]), db, user, commit=False)
+                        follow_up = f"Updated {result['job']['title']} to {result['status']} in My applications."
+                        links.append({"title": "Open application tracker", "url": "/workspace/applications?job=" + pending["job_id"], "kind": "Nexora"})
                     state.pop("pending", None)
-                    follow_up = f"Updated {result['job']['title']} to {result['status']} in My applications."
-                    links.append({"title": "Open application tracker", "url": "/workspace/applications?job=" + job_id, "kind": "Nexora"})
             elif active:
                 if message.casefold().strip(" .!") in {"stop", "cancel", "stop interview", "end interview", "cancel practice"}:
                     state.pop("practice")
@@ -247,7 +281,14 @@ and evidence (a short resume excerpt or empty string). Leave unknown fields out.
                             steps.extend("Could not refresh " + row["source"] + ". Showing the last available listings."
                                          if row["error"] else "Refreshed " + row["source"] + "." for row in facts["refresh"])
                 yield event("progress", label="Searching listings and checking listed requirements")
-                matched, duplicates, closed = chat.catalogue(db, filters, profile, demo=user.demo)
+                stretch = input.focus == "stretch"
+                if stretch:
+                    if selected.employment in {"Internship", "Full-time", "Part-time", "Contract", "Temporary"}:
+                        filters["employment"] = selected.employment
+                    state["filters"] = filters
+                matched, duplicates, closed = chat.catalogue(db, filters, profile, demo=user.demo, stretch_from=selected if stretch else None)
+                if stretch:
+                    steps.append("Looked for related jobs with skill gaps and no known eligibility conflict.")
                 state["results"] = [row[0].id for row in matched]
                 changed = True
                 boards = list(db.scalars(select(Source).where(Source.demo.is_(user.demo))))
@@ -259,7 +300,7 @@ and evidence (a short resume excerpt or empty string). Leave unknown fields out.
                 steps.extend(f"{board.label} was unavailable at the last refresh. Used saved data if available." for board in boards if board.error)
                 steps.append(f"Skipped {closed} listings with passed deadlines and {duplicates} duplicate URLs among the records checked.")
                 steps.append("Compared the job requirements with the saved profile. A board check confirms the listing was in the feed at that time.")
-                facts.update(filters=filters, total=len(matched), jobs=[chat.describe_job(*row[:3]) for row in matched[:5]],
+                facts.update(filters=filters, stretch=stretch, total=len(matched), jobs=[chat.describe_job(*row[:3]) for row in matched[:5]],
                              note="Strict filters for graduation year, monthly INR pay or no prior experience skip jobs missing that fact. Explain this when results are few. Demo records are synthetic.")
                 facts["jobs"] = [{**job, "description": job["description"][:500]} for job in facts["jobs"]]
                 db.commit()
@@ -268,6 +309,26 @@ and evidence (a short resume excerpt or empty string). Leave unknown fields out.
                 steps.append("Compared your stated interests and saved skills with career paths.")
             elif decision.action == "ask":
                 follow_up = decision.question or "What would you like help with?"
+            elif decision.action == "profile_update":
+                allowed = {"university", "degree", "branch", "academic_year", "graduation_year", "location", "preferred_location",
+                           "preferred_workplace", "employment", "interests", "skills", "projects", "experience", "experience_years",
+                           "links", "certifications"}
+                proposal = {name: value for name, value in decision.profile_patch.items() if name in allowed and (value or (name == "experience_years" and value == 0))}
+                existing = profile_of(db, user).data
+                for name in ("interests", "projects", "experience", "links", "certifications"):
+                    if isinstance(proposal.get(name), list) and all(isinstance(item, str) for item in proposal[name]):
+                        proposal[name] = list(dict.fromkeys([*existing.get(name, []), *proposal[name]]))
+                if isinstance(proposal.get("skills"), list):
+                    proposal["skills"] = [*existing.get("skills", []), *proposal["skills"]]
+                try:
+                    proposal = ProfileData.model_validate(proposal).model_dump(exclude_unset=True) if proposal else {}
+                except ValueError:
+                    proposal = {}
+                if proposal:
+                    state["pending"] = {"id": uuid4().hex, "kind": "profile", "fields": proposal}
+                    follow_up = "Check these details before saving them to your profile."
+                else:
+                    follow_up = decision.question or "What detail would you like me to save first?"
             elif decision.action == "applications":
                 facts["applications"] = [{"status": item.status, "title": visible_job(db, item.opportunity_id, user)[0].title,
                                           "follow_up": item.reminder_on, "assessment": item.assessment_on, "interview": item.interview_on}
@@ -402,7 +463,7 @@ and evidence (a short resume excerpt or empty string). Leave unknown fields out.
                     answer = (f"The search returned {facts['total']} listings. "
                               "DeepSeek could not finish the written reply. You can still browse the listings and see what was checked.")
             metadata = {"checks": steps, "sources": [{k: row[k] for k in ("title", "url", "kind", "date") if k in row}
-                                                     for row in links], "assumptions": decision.assumptions}
+                                                     for row in links], "assumptions": decision.assumptions, "attachment": decision.attachment}
             state["messages"] = [*history, {"role": "user", "content": message},
                                   {"role": "assistant", "content": answer, **metadata}][-100:]
             revision = state.pop("_revision")

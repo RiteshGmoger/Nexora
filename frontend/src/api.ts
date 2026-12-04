@@ -15,7 +15,7 @@ export type Job = {id:string; title:string; company:string; description:string; 
   requirements:{required?:string[]; preferred?:string[]; years?:number[]; degrees?:string[]; experience_years?:number; qualifications?:string[]}}
 export type Evidence = {skill:string; requirement:string; state:string; detail:string}
 export type Match = {eligibility:string; compatibility:number|null; checks:{label:string;state:string;detail:string}[]; evidence:Evidence[]; reasons:string[]}
-export type Resume = {id:string; filename:string; version:number; status:string; error:string|null; created_at:string; extracted:Partial<Profile>}
+export type Resume = {id:string; filename:string; version:number; status:string; error:string|null; kind?:'resume'|'certificate'; created_at:string; extracted:Partial<Profile>&{certificate_lines?:string[]}}
 export type Career = {id:string; title:string; description:string; qualifications:string; skills:string[]; explore:string; reasons:string[]}
 export type Task = {id:string; title:string; week:number; detail:string; minutes:number; notes:string; done:boolean; resource:{title:string;url:string}}
 export type Roadmap = {id:string; role:string; weeks:number; minutes:number; style:string; days?:number|null; opportunity_id?:string|null; tasks:Task[]}
@@ -76,12 +76,14 @@ export function useAction() {
   return {busy,message,error,run}
 }
 
-export type ChatConnection = {connected:boolean; model:string; provider?:'deepseek'|'agentrouter'|null}
+export type ChatConnection = {connected:boolean; model:string; provider?:'deepseek'|'agentrouter'|null;route?:'openai'|'messages'|'claude'|null}
 export type ChatSource = {title:string; url:string; kind:string; date?:string}
-export type ChatMessage = {role:'user'|'assistant'; content:string; checks?:string[]; assumptions?:string[]; sources?:ChatSource[]}
+export type ChatMessage = {role:'user'|'assistant'; content:string; attachment?:'resume'|'certificate'|null; checks?:string[]; assumptions?:string[]; sources?:ChatSource[]}
 export type ChatJob = {job:Job; match:Match; saved:boolean; careers_url:string|null}
 export type ChatResults = {items:ChatJob[];total:number;next:number|null}
-export type ChatPending = {id:string;job_id:string;title:string;fields:{status:string;applied_on?:string;assessment_on?:string;interview_on?:string}}
+export type Focus = 'profile'|'stretch'|'skills'|'interview'|'plan'
+export type ChatPending = {id:string;kind:'profile';fields:Partial<Profile>} |
+  {id:string;kind?:'application';job_id:string;title:string;fields:{status:string;applied_on?:string;assessment_on?:string;interview_on?:string}}
 export type ChatSession = {messages:ChatMessage[];searched:boolean;results:ChatResults;selected:string|null;filters:Record<string,unknown>;pending?:ChatPending|null}
 type ChatEvent = {type:'progress'; label:string} | {type:'delta';text:string} |
   ({type:'done'} & Omit<ChatSession,'results'> & {results:ChatResults|null}) | {type:'error';detail:string;status:number}
@@ -89,9 +91,9 @@ type ChatEvent = {type:'progress'; label:string} | {type:'delta';text:string} |
 export class ChatError extends Error {
   constructor(message:string, readonly status:number) { super(message) }
 }
-export async function streamChat(message:string, jobId:string|null, receive:(event:ChatEvent)=>void, signal:AbortSignal, confirm?:"approve"|"cancel", confirmationId?:string) {
+export async function streamChat(message:string, jobId:string|null, receive:(event:ChatEvent)=>void, signal:AbortSignal, confirm?:"approve"|"cancel", confirmationId?:string, focus?:Focus) {
   const response = await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({message,job_id:jobId,confirm,confirmation_id:confirmationId}),signal})
+    body:JSON.stringify({message,job_id:jobId,confirm,confirmation_id:confirmationId,focus}),signal})
   if (!response.ok) {
     const data = await response.json().catch(()=>null)
     throw new ChatError(typeof data?.detail==='string'?data.detail:'Chat could not start. Try again.',response.status)

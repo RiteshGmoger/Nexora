@@ -11,6 +11,8 @@ import httpx
 from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy.engine import make_url
 
+from app.services import router_claude, router_messages
+
 BASE = "https://api.deepseek.com"
 MODEL = "deepseek-v4-flash"
 ENDPOINTS = {"deepseek": BASE, "agentrouter": "https://agentrouter.org/v1"}
@@ -21,6 +23,7 @@ class Credential:
     key: str = field(repr=False)
     provider: str = "deepseek"
     model: str = MODEL
+    route: str = "openai"
 
     @property
     def label(self):
@@ -93,7 +96,7 @@ class KeyStore:
             self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
             if stat.S_IMODE(self.directory.stat().st_mode) & 0o077:
                 raise ProviderError("The server's key folder needs private permissions.", 503)
-            payload = json.dumps({"key": item.key, "provider": item.provider, "model": item.model}).encode()
+            payload = json.dumps({"key": item.key, "provider": item.provider, "model": item.model, "route": item.route}).encode()
             encrypted = self.cipher(create=True).encrypt(payload)
             with NamedTemporaryFile(dir=self.directory, delete=False) as file:
                 temp = Path(file.name)
@@ -117,7 +120,15 @@ class KeyStore:
 def provider_error(exc, provider):
     code = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
     if code in {401, 403}:
-        return ProviderError(f"{provider} rejected this key or client. Check your provider access and reconnect.", 422)
+        detail = ""
+        try:
+            error = exc.response.json().get("error", {})
+            detail = str(error.get("message", "") if isinstance(error, dict) else error).lower()
+        except (ValueError, AttributeError):
+            pass
+        if "client" in detail and ("not allowed" in detail or "unauthorized" in detail or "unsupported" in detail):
+            return ProviderError(f"{provider} rejected this connection mode. For an AgentRouter key, try Claude Code or Anthropic Messages.", 422)
+        return ProviderError(f"{provider} rejected the key on this connection. Check the token and try another AgentRouter connection mode if it works in Roamies.", 422)
     if code == 402:
         return ProviderError(f"Your {provider} account is out of credit. Add credit or change your key.", 402)
     if code == 429:
@@ -153,6 +164,14 @@ def json_content(content):
 
 def complete(key, messages, *, structured=False, max_tokens=900):
     via = credential(key)
+    if via.provider == "agentrouter" and via.route == "claude":
+        try:
+            content = router_claude.complete(via, messages)
+            return json_content(content) if structured else content
+        except router_claude.ClientError as exc:
+            raise ProviderError(str(exc), exc.status) from None
+        except ValueError:
+            raise ProviderError("AgentRouter returned an incomplete structured answer. Try again.") from None
     endpoint, headers = transport(via)
     body = request_body(via, messages, max_tokens)
     if structured and via.provider == "deepseek":
@@ -160,9 +179,11 @@ def complete(key, messages, *, structured=False, max_tokens=900):
     for attempt in range(2):
         try:
             with httpx.Client(timeout=httpx.Timeout(28, connect=6)) as client:
-                reply = client.post(endpoint, headers=headers, json=body)
-                reply.raise_for_status()
-            content = reply.json()["choices"][0]["message"]["content"]
+                if via.provider == "agentrouter" and via.route == "messages":
+                    content = router_messages.complete(client, via, messages, max_tokens)
+                else:
+                    reply = client.post(endpoint, headers=headers, json=body).raise_for_status()
+                    content = reply.json()["choices"][0]["message"]["content"]
             if not isinstance(content, str) or not content.strip():
                 raise ValueError("empty answer")
             return json_content(content) if structured else content
@@ -175,6 +196,16 @@ def complete(key, messages, *, structured=False, max_tokens=900):
 
 def stream(key, messages):
     via = credential(key)
+    if via.provider == "agentrouter" and via.route == "claude":
+        yield complete(via, messages, max_tokens=1400)
+        return
+    if via.provider == "agentrouter" and via.route == "messages":
+        try:
+            with httpx.Client(timeout=httpx.Timeout(40, connect=6)) as client:
+                yield from router_messages.stream(client, via, messages)
+        except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+            raise provider_error(exc, via.label) from None
+        return
     endpoint, headers = transport(via)
     body = {**request_body(via, messages, 1400), "stream": True}
     try:

@@ -19,6 +19,9 @@ fi
 if [[ ! -x frontend/node_modules/.bin/vite ]]; then
   npm --prefix frontend ci
 fi
+if [[ ! -d providers/agentrouter/node_modules/@anthropic-ai/claude-agent-sdk ]]; then
+  npm --prefix providers/agentrouter ci --no-audit --no-fund
+fi
 api_port=${NEXORA_API_PORT:-8087}
 ui_port=${NEXORA_UI_PORT:-5173}
 export NEXORA_API_PROXY="http://127.0.0.1:$api_port"
@@ -28,6 +31,6 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM
 .venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port "$api_port" &
 api_pid=$!
-npm --prefix frontend run dev -- --port "$ui_port" --strictPort &
+(cd frontend && exec node node_modules/vite/bin/vite.js --port "$ui_port" --strictPort) &
 ui_pid=$!
 wait -n "$api_pid" "$ui_pid"

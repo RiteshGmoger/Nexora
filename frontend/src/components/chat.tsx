@@ -1,9 +1,10 @@
-import { ArrowDown, ArrowRight, ArrowUp, ArrowUpRight, Bookmark, BriefcaseBusiness, Check, ChevronLeft, FileUp, KeyRound, MessageCircle, MoreHorizontal, Settings2, Square, UserRound } from 'lucide-react'
+import { ArrowDown, ArrowRight, ArrowUp, ArrowUpRight, Bookmark, BriefcaseBusiness, Check, ChevronLeft, FileUp, KeyRound, Paperclip, Plus, Target, Mic, CalendarCheck, MessageCircle, MoreHorizontal, Settings2, Square } from 'lucide-react'
 import { Dialog } from '@base-ui/react/dialog'
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
-import { api, ChatError, errorText, humanDate, send, streamChat, useAction, useData, type ChatConnection, type ChatJob, type ChatMessage, type ChatPending, type Job, type ChatResults, type ChatSession, type ProfileRecord, type Resume } from '@/api'
+import { api, ChatError, errorText, humanDate, send, streamChat, useAction, useData, type ChatConnection, type ChatJob, type ChatMessage, type ChatPending, type Job, type ChatResults, type ChatSession, type Focus, type ProfileRecord, type Resume } from '@/api'
 import { useAccount } from './workspace'
+import { ChatDocument } from './chat-document'
 import { ActionLink, Brand, Busy, Feedback, MatchView } from './shared'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
@@ -11,12 +12,13 @@ import { Input } from './ui/input'
 const prompts = [
   {title:'Find an internship', sample:'Find software engineering internships in Bengaluru.', icon:BriefcaseBusiness},
   {title:'Explore careers', sample:'I don’t know which career to choose. Help me explore.', icon:MessageCircle},
-  {title:'Improve my resume', sample:'Review my resume and suggest ways to improve it.', icon:FileUp},
+  {title:'Tell you about me', sample:'Help me set up my profile. Ask me one question at a time.', icon:FileUp, focus:'profile' as const},
+  {title:'Practise an interview', sample:'Start a mock interview for a software internship.', icon:Mic},
 ]
 const links = [
   ['Find jobs', '/workspace/opportunities'], ['My applications', '/workspace/applications'],
   ['My preparation plan', '/workspace/roadmap'], ['Practise interviews', '/workspace/interview'],
-  ['My profile', '/workspace/profile'], ['Settings', '/workspace/settings'],
+  ['Saved profile and files', '/workspace/profile'], ['Settings', '/workspace/settings'],
 ]
 
 export function StudentTools() {
@@ -45,16 +47,17 @@ export function DeepSeekSettings({connection,onChange,initialOpen=false}:{connec
   const [editing,setEditing]=useState(initialOpen)
   const [provider,setProvider]=useState<"deepseek"|"agentrouter">(connection?.provider||"deepseek")
   const [model,setModel]=useState('')
+  const [route,setRoute]=useState<"claude"|"messages"|"openai">(connection?.route??"claude")
   const action=useAction()
   const connected=!!connection?.connected
-  if (connected&&!editing) return <div className="ai-connected"><span title={(connection?.provider==='agentrouter'?'AgentRouter':'DeepSeek')+' · '+connection?.model}><i/> AI Connected</span><Button variant="ghost" size="icon" aria-label="Change AI key" title="Change AI key" onClick={()=>{setProvider(connection?.provider||"deepseek");setEditing(true)}}><Settings2 size={17}/></Button></div>
+  if (connected&&!editing) return <div className="ai-connected"><span title={(connection?.provider==='agentrouter'?'AgentRouter':'DeepSeek')+' · '+connection?.model}><i/> AI Connected</span><Button variant="ghost" size="icon" aria-label="Change AI key" title="Change AI key" onClick={()=>{setProvider(connection?.provider||"deepseek");setRoute(connection?.route??"claude");setModel(connection?.provider==="agentrouter"?connection.model:"");setEditing(true)}}><Settings2 size={17}/></Button></div>
   return <section className="ai-setup" aria-label="DeepSeek connection">
-    <div className="ai-copy"><span className="setup-icon"><KeyRound size={19}/></span><div><h2>{connected?'Change AI key':'Connect DeepSeek to chat'}</h2><p>{connected?'Enter a new key or disconnect this account.':'Connect your key to send messages. You can set up your profile now.'}</p></div></div>
+    <div className="ai-copy"><span className="setup-icon"><KeyRound size={19}/></span><div><h2>{connected?'Change AI key':'Connect your AI'}</h2><p>{connected?'Enter a new key or disconnect this account.':'Connect your key to send messages. You can attach files from the message box.'}</p></div></div>
     <form onSubmit={(event:FormEvent<HTMLFormElement>)=>{
       event.preventDefault()
       const form=event.currentTarget
       const key=String(new FormData(form).get('key')??'').trim()
-      void action.run(async()=>{const next=await send<ChatConnection>('/chat/connection','PUT',{key,provider,model:provider==="agentrouter"?model||undefined:undefined}); form.reset();onChange(next);setEditing(false)})
+      void action.run(async()=>{const next=await send<ChatConnection>('/chat/connection','PUT',{key,provider,model:provider==="agentrouter"?model||(route==="claude"?"deepseek-v4.1-flash":undefined):undefined,route}); form.reset();onChange(next);setEditing(false)})
     }}>
       <label className="sr-only" htmlFor="ai-provider">AI provider</label>
       <select id="ai-provider" className="provider-choice" value={provider} onChange={event=>setProvider(event.target.value==="agentrouter"?"agentrouter":"deepseek")} disabled={action.busy}>
@@ -62,7 +65,11 @@ export function DeepSeekSettings({connection,onChange,initialOpen=false}:{connec
       </select>
       {provider==="agentrouter"&&<><label className="sr-only" htmlFor="router-model">AgentRouter model</label>
         <select id="router-model" className="provider-choice" value={model} onChange={event=>setModel(event.target.value)} disabled={action.busy}>
-          <option value="">Default model</option><option value="deepseek-v4-flash">DeepSeek V4 Flash</option><option value="deepseek-v4.1-flash">DeepSeek V4.1 Flash</option>
+          <option value="">{route==="claude"?"Roamies model (V4.1 Flash)":"Default model"}</option><option value="deepseek-v4-flash">DeepSeek V4 Flash</option><option value="deepseek-v4.1-flash">DeepSeek V4.1 Flash</option>
+        </select></>}
+      {provider==="agentrouter"&&<><label className="sr-only" htmlFor="router-route">AgentRouter connection mode</label>
+        <select id="router-route" className="provider-choice" value={route} onChange={event=>setRoute(event.target.value==="openai"?"openai":event.target.value==="messages"?"messages":"claude")} disabled={action.busy}>
+          <option value="claude">Claude Code (Roamies)</option><option value="messages">Anthropic Messages</option><option value="openai">OpenAI compatible</option>
         </select></>}
       <label className="sr-only" htmlFor="deepseek-key">{provider==='agentrouter'?'AgentRouter API key':'DeepSeek API key'}</label>
       <Input id="deepseek-key" name="key" placeholder={provider==='agentrouter'?'Paste your AgentRouter API key':'Paste your DeepSeek API key'} type="password" autoComplete="off" autoCapitalize="off" minLength={10} maxLength={256} required/>
@@ -76,9 +83,10 @@ export function DeepSeekSettings({connection,onChange,initialOpen=false}:{connec
   </section>
 }
 
-function Reply({message}:{message:ChatMessage}) {
+function Reply({message,onAttach}:{message:ChatMessage;onAttach?:(kind:"resume"|"certificate")=>void}) {
   return <article className={'chat-message '+message.role}><div className="chat-speaker">{message.role==='assistant'?<><MessageCircle size={16}/> Nexora</>:<>You</>}</div>
     <p>{message.content}</p>
+    {message.attachment&&onAttach&&<Button variant="outline" type="button" className="reply-attachment" onClick={()=>onAttach(message.attachment!)}><Paperclip size={15}/>Attach {message.attachment}</Button>}
     {!!(message.checks?.length||message.assumptions?.length||message.sources?.length)&&<details className="chat-checks">
       <summary>What I checked</summary>
       {(message.checks??[]).map(item=><div key={item}>{item}</div>)}
@@ -114,7 +122,7 @@ function JobSummary({card}:{card:ChatJob}) {
   <p className="chat-job-source">{job.demo?'Demo listing':job.source} · {job.verified_at?'Feed checked '+humanDate(job.verified_at):'Check date unavailable'}</p></>
 }
 
-function JobDetails({card,onClose,onSave,onAsk,onChecked}:{card:ChatJob;onClose:()=>void;onSave:()=>void;onAsk:(text?:string)=>void;onChecked:(job:Job)=>void}) {
+function JobDetails({card,onClose,onSave,onAsk,onChecked}:{card:ChatJob;onClose:()=>void;onSave:()=>void;onAsk:(text?:string,focus?:Focus)=>void;onChecked:(job:Job)=>void}) {
   const check=useAction()
   const {job,match}=card
   return <div className="chat-job-details">
@@ -133,8 +141,11 @@ function JobDetails({card,onClose,onSave,onAsk,onChecked}:{card:ChatJob;onClose:
     <section><h3>Get ready for this job</h3>
       {match.evidence.some(item=>item.state!=='Demonstrated'&&item.requirement==='required')?<p>Start with the required skills missing from your profile or needing a stronger example. Add a project that shows how you used each skill.</p>:<p>Read the full listing and prepare a clear example of relevant work.</p>}
       <div className="actions">
-      <Button variant="outline" onClick={()=>onAsk('How can I get ready for this job?')}>Check what to practise</Button>
-      <Button variant="outline" onClick={()=>onAsk('Find public interview experiences for this job and help me practise.')}>Prepare for the interview</Button>
+      <Button variant="outline" onClick={()=>onAsk('Which skills should I learn for this job?', 'skills')}><Target size={15}/> Skills to learn</Button>
+      <Button variant="outline" onClick={()=>onAsk('Make a study plan for this job.', 'plan')}><CalendarCheck size={15}/> Make a study plan</Button>
+      <Button variant="outline" onClick={()=>onAsk('Start a mock interview for this job.', 'interview')}><Mic size={15}/> Start mock interview</Button>
+      <Button variant="outline" onClick={()=>onAsk('Find stretch jobs I could work towards.', 'stretch')}><ArrowUpRight size={15}/> Find stretch jobs</Button>
+      <Button variant="ghost" onClick={()=>onAsk('Find public interview experiences for this job and help me practise.')}>Find interview experiences</Button>
     </div></section>
     <section><h3>About the role</h3><p className="job-description">{job.description||'No description was provided.'}</p></section>
     <div className="actions">{card.careers_url&&<Button variant="outline" render={<a href={card.careers_url} target="_blank" rel="noreferrer">Company careers page <ArrowUpRight size={15}/></a>}/>}
@@ -156,6 +167,12 @@ export function CareerChat() {
   const [selected,setSelected]=useState<string|null>(null)
   const [detail,setDetail]=useState<ChatJob|null>(null)
   const [pending,setPending]=useState<ChatPending|null>(null)
+  const [document,setDocument]=useState<Resume|null>(null)
+  const [documentKind,setDocumentKind]=useState<'resume'|'certificate'>('resume')
+  const [uploadMenu,setUploadMenu]=useState(false)
+  const [localNote,setLocalNote]=useState('')
+  const [focus,setFocus]=useState<Focus|undefined>()
+  const fileKind=useRef<'resume'|'certificate'>('resume')
   const [mobile,setMobile]=useState<'chat'|'jobs'>('chat')
   const [text,setText]=useState('')
   const [live,setLive]=useState('')
@@ -180,26 +197,39 @@ export function CareerChat() {
     setMessages(initial.data.messages);setResults(initial.data.searched?initial.data.results:null);setSelected(initial.data.selected);setPending(initial.data.pending??null)
   },[initial.data])
   useEffect(()=>{
-    const state=location.state as {draft?:string;jobId?:string}|null
-    if(initial.data&&state?.draft){setText(state.draft);setSelected(state.jobId??null);navigate('/workspace',{replace:true,state:null});composer.current?.focus()}
+    const state=location.state as {draft?:string;jobId?:string;focus?:Focus;reviewId?:string}|null
+    if(!initial.data||!state)return
+    if(state.draft){setText(state.draft);setSelected(state.jobId??null);setFocus(state.focus);composer.current?.focus()}
+    if(state.reviewId)void api<Resume[]>('/resumes').then(rows=>{
+      const row=rows.find(item=>item.id===state.reviewId&&item.status!=='failed')
+      if(row) setDocument(row)
+      else setProblem('This document is unavailable.')
+    }).catch(failure=>setProblem(errorText(failure)))
+    navigate('/workspace',{replace:true,state:null})
   },[initial.data,location.state,navigate])
   useEffect(()=>{
     const pane=conversation.current
     if(pane&&pane.scrollHeight-pane.scrollTop-pane.clientHeight < 290) pane.scrollTop=pane.scrollHeight
-  },[messages,live,label,mobile])
+  },[messages,live,label,mobile,document,localNote])
   useEffect(()=>()=>controller.current?.abort(),[])
 
-  function uploadResume(file:File) {
+  function chooseFile(kind:'resume'|'certificate') {
+    fileKind.current=kind
+    setDocumentKind(kind);setUploadMenu(false);fileInput.current?.click()
+  }
+  function uploadDocument(file:File) {
+    const kind=fileKind.current
     void upload.run(async()=>{
-      setProblem('')
+      setProblem('');setMobile('chat');setLocalNote('')
       const form=new FormData();form.append('file',file)
-      const row=await api<Resume>('/resumes',{method:'POST',body:form})
-      if(row.status==='failed') throw new Error(row.error||'The resume could not be read.')
-      navigate('/workspace/profile',{state:{review:row}})
+      const row=await api<Resume>('/resumes?kind='+kind,{method:'POST',body:form})
+      if(row.status==='failed') throw new Error(row.error||'The document could not be read.')
+      setDocument(row)
+      requestAnimationFrame(()=>conversation.current?.scrollTo({top:conversation.current.scrollHeight}))
     })
   }
-  function ask(card:ChatJob,prompt='') {
-    setSelected(card.job.id);setText(prompt);setMobile('chat');requestAnimationFrame(()=>composer.current?.focus())
+  function ask(card:ChatJob,prompt='',nextFocus?:Focus) {
+    setSelected(card.job.id);setText(prompt);setFocus(nextFocus);setMobile('chat');requestAnimationFrame(()=>composer.current?.focus())
   }
   function save(card:ChatJob) {
     void actions.run(async()=>{
@@ -219,11 +249,12 @@ export function CareerChat() {
   }
   async function submit(event?:FormEvent, confirm?:"approve"|"cancel") {
     event?.preventDefault()
-    const message=confirm==="approve"?"Confirm application change":confirm==="cancel"?"Cancel application change":text.trim()
-    if(!message||(!confirm&&(!activeConnection?.connected||keyFailed))||controller.current||!initial.data)return
+    const changeLabel=pending?.kind==='profile'?'profile details':'application change'
+    const message=confirm==="approve"?'Confirm '+changeLabel:confirm==="cancel"?'Cancel '+changeLabel:text.trim()
+    if(!message||(!confirm&&(!activeConnection?.connected||keyFailed||document))||controller.current||!initial.data)return
     const request=new AbortController()
     controller.current=request
-    setBusy(true);if(!confirm)setText('');setProblem('');setLive('');setLabel('Sending your message');setMobile('chat')
+    setBusy(true);if(!confirm)setText('');setLocalNote('');setProblem('');setLive('');setLabel('Sending your message');setMobile('chat')
     setMessages(previous=>[...previous,{role:'user',content:message}])
     requestAnimationFrame(()=>conversation.current?.scrollTo({top:conversation.current.scrollHeight}))
     try {
@@ -231,7 +262,7 @@ export function CareerChat() {
         if(item.type==='progress') setLabel(item.label)
         if(item.type==='delta') {setLabel('');setLive(previous=>previous+item.text)}
         if(item.type==='done') {
-          setMessages(item.messages);setLive('');setSelected(item.selected);setPending(item.pending??null)
+          setMessages(item.messages);setLive('');setSelected(item.selected);setPending(item.pending??null);setFocus(undefined);if(confirm)profile.reload()
           if(item.results){setResults(item.results);setDetail(null);resultsPanel.current?.scrollTo({top:0})}
           if(!item.results&&results) {
             void api<ChatResults>('/chat/jobs').then(page=>setResults(previous=>previous&&{
@@ -240,7 +271,7 @@ export function CareerChat() {
             if(item.selected)void api<ChatJob>('/chat/jobs/'+item.selected).then(card=>setDetail(previous=>previous?.job.id===card.job.id?card:previous)).catch(()=>undefined)
           }
         }
-      },request.signal,confirm,confirm?pending?.id:undefined)
+      },request.signal,confirm,confirm?pending?.id:undefined,focus)
     } catch(failure) {
       if(!request.signal.aborted){
         setProblem(errorText(failure))
@@ -260,15 +291,24 @@ export function CareerChat() {
   },[results?.next,detail,mobile,busy,actions.busy,actions.error])
 
   const connected=!!activeConnection?.connected&&!keyFailed
-  const started=messages.length>0||busy||results!==null
+  const started=messages.length>0||busy||results!==null||!!document||upload.busy||!!localNote
   const profileName=profile.data?.data.name?.split(' ')[0]||user.name.split(' ')[0]
-  const canSend=!!text.trim()&&connected&&!!initial.data&&!busy
+  const canSend=!!text.trim()&&connected&&!!initial.data&&!busy&&!document
   const input=<form className="chat-composer" onSubmit={submit}>
     {selected&&<div className="chat-context"><span>Asking about {detail?.job.id===selected?detail.job.title:results?.items.find(item=>item.job.id===selected)?.job.title??'the selected job'}</span><Button variant="ghost" size="xs" onClick={()=>setSelected(null)}>Clear</Button></div>}
     <div className="chat-input-row"><label className="sr-only" htmlFor="career-message">Message Nexora</label>
-      <textarea id="career-message" ref={composer} rows={2} maxLength={4000} value={text}
-        placeholder={connected?'Ask anything about your career…':'Connect DeepSeek to send a message'}
-        onChange={event=>setText(event.target.value)} onKeyDown={event=>{
+      <input ref={fileInput} aria-label={documentKind==='certificate'?'Certificate file':'Resume file'} type="file" accept=".pdf,.docx" hidden
+        onChange={event=>{const file=event.target.files?.[0];if(file)uploadDocument(file);event.target.value=''}}/>
+      <div className="attachment-control">
+        <Button type="button" variant="ghost" size="icon" aria-label="Attach a file" title="Attach a file" disabled={upload.busy||busy||!!document} aria-expanded={uploadMenu} onClick={()=>setUploadMenu(value=>!value)}><Plus size={22}/></Button>
+        {uploadMenu&&<div className="attachment-menu">
+          <Button type="button" variant="ghost" onClick={()=>chooseFile('resume')}><FileUp size={16}/> Upload resume</Button>
+          <Button type="button" variant="ghost" onClick={()=>chooseFile('certificate')}><Paperclip size={16}/> Upload certificate</Button>
+        </div>}
+      </div>
+      <textarea id="career-message" ref={composer} readOnly={!!document} rows={2} maxLength={4000} value={text}
+        placeholder={document?'Finish reviewing your document above':connected?'Ask about jobs, skills or interviews…':'Connect AI to send a message'}
+        onChange={event=>{setText(event.target.value);setFocus(undefined)}} onKeyDown={event=>{
           if(event.key==='Enter'&&!event.shiftKey&&!event.nativeEvent.isComposing&&canSend){event.preventDefault();void submit()}
         }}/>
       {busy?<Button type="button" aria-label="Stop reply" size="icon-lg" variant="outline" onClick={()=>controller.current?.abort()}><Square size={15}/></Button>:
@@ -277,16 +317,7 @@ export function CareerChat() {
   </form>
   return <div className={'career-chat '+(started?'chat-started ':'')+(results?'has-results ':'')+'view-'+mobile}>
     <header className="chat-setup">
-      <div className="chat-profile-strip">
-        <div className="ai-copy"><span className="setup-icon"><UserRound size={19}/></span><div><h2>My profile</h2><p>{profile.data?.onboarding_done?'Your details are saved.':'Add your education and skills when you’re ready.'}</p></div></div>
-        <div className="actions">
-          <input ref={fileInput} aria-label="Resume file" type="file" accept=".pdf,.docx" hidden onChange={event=>{const file=event.target.files?.[0];if(file)uploadResume(file);event.target.value=''}}/>
-          <Button variant="outline" onClick={()=>fileInput.current?.click()} disabled={upload.busy}><Busy busy={upload.busy}><FileUp size={16}/> Upload resume</Busy></Button>
-          <ActionLink to="/workspace/profile#student-details" quiet>{profile.data?.onboarding_done?'Edit details':'Enter details manually'}</ActionLink>
-        </div>
-        {activeConnection?.connected&&!keyFailed&&<DeepSeekSettings connection={activeConnection} onChange={setConnection}/>}
-      </div>
-      {(!activeConnection?.connected||keyFailed)&&<DeepSeekSettings connection={activeConnection} initialOpen={keyFailed} key={String(keyFailed)} onChange={value=>{setConnection(value);setKeyFailed(false);setProblem('')}}/>}
+      <DeepSeekSettings connection={activeConnection} initialOpen={keyFailed} key={String(keyFailed)} onChange={value=>{setConnection(value);setKeyFailed(false);setProblem('')}}/>
       <Feedback error={error}/>
       {initial.error&&<Button variant="outline" onClick={initial.reload}>Reload chat</Button>}
     </header>
@@ -296,11 +327,27 @@ export function CareerChat() {
     </div>}
     <section className="chat-conversation" ref={conversation} aria-label="Conversation" tabIndex={0}>
       {!started&&<div className="chat-center"><Welcome name={profileName}/>{input}
-        <div className="chat-suggestions">{prompts.map(({title,sample,icon:Icon})=><Button variant="outline" key={title} onClick={()=>{setText(sample);composer.current?.focus()}}><Icon size={15}/>{title}</Button>)}</div>
+        <div className="chat-suggestions">{prompts.map(item=>{const {title,sample,icon:Icon}=item;return <Button variant="outline" key={title} onClick={()=>{setText(sample);setFocus('focus' in item?item.focus:undefined);composer.current?.focus()}}><Icon size={15}/>{title}</Button>})}</div>
       </div>}
       {started&&<div className="chat-transcript">
-        {messages.map((item,index)=><Reply key={index} message={item}/>)}
-        {pending&&<div className="chat-checks pending-change">
+        {messages.map((item,index)=><Reply key={index} message={item} onAttach={chooseFile}/>)}
+        {upload.busy&&<div className="chat-working" role="status"><i/><i/><i/><span>Reading your document…</span></div>}
+        {document&&profile.data&&<ChatDocument key={document.id} document={document} profile={profile.data.data}
+          connected={connected} onClose={()=>setDocument(null)} onSaved={next=>{
+            const details=next.data
+            const prompt=document.kind==='certificate'?'I saved the certificate. Ask me what to practise next.':
+              !details.graduation_year?'I saved those details. What year will you graduate?':
+              !details.skills?.length?'I saved those details. What is one skill you have used in class or in a project?':
+              'I saved those details. Ask me to find jobs, check your skills, or make a study plan.'
+            setDocument(null);profile.reload();setLocalNote(prompt)
+          }}/>}
+        {localNote&&<Reply message={{role:'assistant',content:localNote}}/>}
+        {pending?.kind==='profile'&&<div className="chat-checks pending-change">
+          <strong>Save to your profile</strong>
+          <dl className="chat-job-facts">{Object.entries(pending.fields).map(([key,value])=><div key={key}><dt>{key.replaceAll('_',' ')}</dt><dd>{Array.isArray(value)?value.map(item=>typeof item==='string'?item:item.name).join(', '):String(value)}</dd></div>)}</dl>
+          <div className="actions"><Button disabled={busy} onClick={()=>void submit(undefined,"approve")}>Save details</Button><Button disabled={busy} variant="outline" onClick={()=>void submit(undefined,"cancel")}>Cancel</Button></div>
+        </div>}
+        {pending&&pending.kind!=='profile'&&<div className="chat-checks pending-change">
           <strong>{pending.title} · {pending.fields.status}</strong>
           {(pending.fields.applied_on||pending.fields.assessment_on||pending.fields.interview_on)&&<span> · {humanDate(pending.fields.applied_on??pending.fields.assessment_on??pending.fields.interview_on)}</span>}
           <div className="actions"><Button disabled={busy} onClick={()=>void submit(undefined,"approve")}>Confirm update</Button><Button disabled={busy} variant="outline" onClick={()=>void submit(undefined,"cancel")}>Cancel</Button></div>
@@ -310,14 +357,14 @@ export function CareerChat() {
       </div>}
     </section>
     {results&&<aside className="chat-results" aria-label="Job results" ref={resultsPanel} tabIndex={0}>
-      {detail?<JobDetails card={detail} onClose={()=>setDetail(null)} onSave={()=>save(detail)} onAsk={text=>ask(detail,text)} onChecked={job=>{
+      {detail?<JobDetails card={detail} onClose={()=>setDetail(null)} onSave={()=>save(detail)} onAsk={(text,nextFocus)=>ask(detail,text,nextFocus)} onChecked={job=>{
         setDetail(current=>current?.job.id===job.id?{...current,job}:current)
         setResults(current=>current&&{...current,items:current.items.map(item=>item.job.id===job.id?{...item,job}:item)})
       }}/>:<>
         <header className="results-heading"><div><h2>Job results</h2><p>{results.total} {results.total===1?'listing':'listings'} · Refine your search in chat</p></div><BriefcaseBusiness size={20}/></header>
         {!results.total&&<p className="chat-no-results">No listings matched. Try a nearby city or ask which filters ruled out results.</p>}
         <div className="chat-job-list">{results.items.map((card,index)=><article className="chat-job" key={card.job.id}>
-          <div className="chat-job-heading"><span className="job-pick" aria-label={'Result '+(index+1)}>{index+1}</span><div><h3>{card.job.title}</h3><p>{[card.job.company,card.job.location||'Location not listed',card.job.employment||'Job type not listed',card.job.workplace].filter((value,index,array)=>value&&array.indexOf(value)===index).join(' · ')}</p></div>
+          <div className="chat-job-heading"><span className="job-pick" aria-label={'Result '+(index+1)}>{index+1}</span><div><h3><button className="job-title-link" onClick={()=>{setDetail(card);setSelected(card.job.id);resultsPanel.current?.scrollTo({top:0})}}>{card.job.title}</button></h3><p>{[card.job.company,card.job.location||'Location not listed',card.job.employment||'Job type not listed',card.job.workplace].filter((value,index,array)=>value&&array.indexOf(value)===index).join(' · ')}</p></div>
           <Button size="sm" variant="ghost" onClick={()=>{setDetail(card);setSelected(card.job.id);resultsPanel.current?.scrollTo({top:0})}}>View details <ArrowRight size={15}/></Button></div>
           <JobSummary card={card}/><JobActions card={card} onSave={()=>save(card)} onAsk={()=>ask(card)}/>
         </article>)}</div>
