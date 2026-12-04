@@ -1,15 +1,17 @@
 """Build a private inbox from due dates already stored on applications."""
-from datetime import date
 import hashlib
+
+from app.dates import ist_today
 
 
 def due_reminder(application, opportunity):
     if application.status in {"Offer", "Rejected", "Withdrawn"}:
         return None
-    today = date.today().isoformat()
+    today = ist_today().isoformat()
     dates = {
         "Follow-up": application.reminder_on,
         "Assessment": application.assessment_on,
+        "Interview": application.interview_on,
         "Application deadline": opportunity.deadline if application.status in {"Saved", "Preparing"} else None,
     }
     due = [(label, day) for label, day in dates.items() if day and day <= today]

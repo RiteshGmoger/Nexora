@@ -29,6 +29,7 @@ class Register(Login):
 class Skill(BaseModel):
     name: Short = Field(min_length=1, max_length=80)
     evidence: Note = ""
+    resume_supported: bool = False
 
 
 class ProfileData(BaseModel):
@@ -84,6 +85,7 @@ class ApplicationInput(BaseModel):
     checklist: list[Short] | None = Field(None, max_length=20)
     reminder_on: date | None = None
     assessment_on: date | None = None
+    interview_on: date | None = None
 
 
 class ReminderRead(BaseModel):
@@ -104,3 +106,48 @@ class InterviewStart(BaseModel):
 class InterviewAnswer(BaseModel):
     answer: str = Field(min_length=8, max_length=4500)
     index: int = Field(ge=0, le=20)
+
+
+class DeepSeekInput(BaseModel):
+    key: str = Field(min_length=10, max_length=256, pattern=r"^[A-Za-z0-9_-]+$")
+
+
+class ChatInput(BaseModel):
+    message: str = Field(min_length=1, max_length=4000)
+    job_id: Short | None = None
+
+    @field_validator("message")
+    @classmethod
+    def nonblank(cls, value):
+        if not value.strip():
+            raise ValueError("Enter a message.")
+        return value.strip()
+
+
+class SearchFilters(BaseModel):
+    role: Short | None = None
+    company: Short | None = None
+    location: Short | None = None
+    employment: Literal["Internship", "Full-time", "Part-time", "Contract", "Temporary"] | None = None
+    workplace: Literal["Remote", "Hybrid", "On-site"] | None = None
+    years: list[Annotated[int, Field(ge=1950, le=2100)]] | None = Field(None, max_length=12)
+    skills: list[Short] | None = Field(None, max_length=15)
+    required_skills: list[Short] | None = Field(None, max_length=15)
+    minimum_monthly_inr: int | None = Field(None, ge=0, le=100000000)
+    no_experience: bool | None = None
+    prefer_paid: bool | None = None
+    sort: Literal["fit", "pay", "recent"] | None = None
+
+
+class ChatIntent(BaseModel):
+    action: Literal["ask", "search", "career", "job", "compare", "prepare", "interview", "resume", "project", "plan", "applications", "save", "reminder", "evidence", "apply"]
+    question: Short | None = None
+    assumptions: list[Short] = Field(default_factory=list, max_length=8)
+    filters: SearchFilters = Field(default_factory=SearchFilters)
+    reset_search: bool = False
+    references: list[Annotated[int, Field(ge=1, le=200)]] = Field(default_factory=list, max_length=5)
+    company: Short | None = None
+    role: Short | None = None
+    career_id: Short | None = None
+    reminder_date: date | None = Field(None, alias="date")
+    reminder_type: Literal["follow-up", "assessment", "interview"] | None = None

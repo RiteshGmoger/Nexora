@@ -172,7 +172,7 @@ def test_rerun_seed_and_upgrade_existing_database(settings):
         seed(db)
         assert coverage(db) == counts
         assert db.query(User).filter_by(email="existing@example.test").one().name == "Existing student"
-        assert db.execute(text("select version_num from alembic_version")).scalar() == "0002"
+        assert db.execute(text("select version_num from alembic_version")).scalar() == "0003"
 
 
 def test_demo_reset_preserves_live_records(client, settings):

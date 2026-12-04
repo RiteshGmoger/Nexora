@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 
 export type Person = {id:string; name:string; email:string|null; demo:boolean}
-export type Skill = {name:string; evidence:string}
+export type Skill = {name:string; evidence:string; resume_supported?:boolean}
 export type Profile = {
   name:string; university:string; degree:string; branch:string; academic_year:number|null; graduation_year:number|null;
   location:string; preferred_location:string; interests:string[]; industries:string[]; employment:string; target:string;
@@ -20,7 +20,7 @@ export type Career = {id:string; title:string; description:string; qualification
 export type Task = {id:string; title:string; week:number; detail:string; minutes:number; notes:string; done:boolean; resource:{title:string;url:string}}
 export type Roadmap = {id:string; role:string; weeks:number; minutes:number; style:string; tasks:Task[]}
 export type Application = {id:string; opportunity_id:string; job:Job; status:string; notes:string; checklist:string[];
-  reminder_on:string|null; assessment_on:string|null; needs_attention:boolean; history:{id:string; stage:string; created_at:string}[]}
+  reminder_on:string|null; assessment_on:string|null; interview_on:string|null; needs_attention:boolean; history:{id:string; stage:string; created_at:string}[]}
 export type Reminder = {id:string; opportunity_id:string; title:string; company:string; due_on:string; reasons:string[]; read:boolean; key:string}
 export type Interview = {id:string; topic:string; questions:{prompt:string; concepts:string[]}[];
   answers:{answer:string; feedback:{covered:string[];missing:string[];explanation:string;follow_up:string;rubric:string}}[]}
@@ -44,7 +44,7 @@ export const errorText = (error:unknown) => error instanceof Error ? error.messa
 export function humanDate(value:string|null|undefined) {
   if (!value) return 'Not specified'
   const date = new Date(value.length===10 ? value+'T12:00:00' : /(?:Z|[+-]\d{2}:?\d{2})$/.test(value) ? value : value+'Z')
-  return Number.isNaN(date.valueOf()) ? 'Not specified' : new Intl.DateTimeFormat('en',{month:'short',day:'numeric',year:'numeric'}).format(date)
+  return Number.isNaN(date.valueOf()) ? 'Not specified' : new Intl.DateTimeFormat('en-IN',{day:'numeric',month:'short',year:'numeric',timeZone:'Asia/Kolkata'}).format(date)
 }
 export const lines = (value:string) => value.split('\n').map(line => line.trim()).filter(Boolean)
 export const tags = (value:string) => value.split(',').map(line => line.trim()).filter(Boolean)
@@ -74,4 +74,48 @@ export function useAction() {
     try { await callback(); setMessage(success) } catch (error) { setError(errorText(error)) } finally { setBusy(false) }
   }
   return {busy,message,error,run}
+}
+
+export type ChatConnection = {connected:boolean; model:string}
+export type ChatSource = {title:string; url:string; kind:string; date?:string}
+export type ChatMessage = {role:'user'|'assistant'; content:string; checks?:string[]; assumptions?:string[]; sources?:ChatSource[]}
+export type ChatJob = {job:Job; match:Match; saved:boolean; careers_url:string|null}
+export type ChatResults = {items:ChatJob[];total:number;next:number|null}
+export type ChatSession = {messages:ChatMessage[];searched:boolean;results:ChatResults;selected:string|null;filters:Record<string,unknown>}
+type ChatEvent = {type:'progress'; label:string} | {type:'delta';text:string} |
+  ({type:'done'} & Omit<ChatSession,'results'> & {results:ChatResults|null}) | {type:'error';detail:string;status:number}
+
+export class ChatError extends Error {
+  constructor(message:string, readonly status:number) { super(message) }
+}
+export async function streamChat(message:string, jobId:string|null, receive:(event:ChatEvent)=>void, signal:AbortSignal) {
+  const response = await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({message,job_id:jobId}),signal})
+  if (!response.ok) {
+    const data = await response.json().catch(()=>null)
+    throw new ChatError(typeof data?.detail==='string'?data.detail:'Chat could not start. Try again.',response.status)
+  }
+  if (!response.body) throw new Error('Chat could not start. Try again.')
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
+  let pending = '', finished = false
+  try {
+    for (;;) {
+      const {done,value} = await reader.read()
+      if (done) break
+      pending += value
+      const lines = pending.split('\n')
+      pending = lines.pop() ?? ''
+      for (const line of lines) {
+        if (!line) continue
+        const item = JSON.parse(line) as ChatEvent
+        if (item.type==='error') throw new ChatError(item.detail,item.status)
+        if (item.type==='done') finished=true
+        receive(item)
+      }
+    }
+    if (!finished) throw new Error('The reply ended early. Send your message again to retry.')
+  } finally {
+    await reader.cancel().catch(()=>undefined)
+    reader.releaseLock()
+  }
 }

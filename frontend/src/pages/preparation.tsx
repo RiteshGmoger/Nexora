@@ -18,7 +18,7 @@ export function CareerPage() {
   const action = useAction()
   const navigate=useNavigate()
   useEffect(()=>{if(profile.data)setInterests(profile.data.data.interests)},[profile.data])
-  return <div className="stack"><PageTitle title="Career discovery" description="Explore several directions based on the kind of work you enjoy."/>
+  return <div className="stack"><PageTitle title="Explore careers" description="Explore several directions based on the kind of work you enjoy."/>
     <Surface><div className="title-icon"><span className="feature-icon purple"><Compass size={19}/></span><div><h2>Start with your interests</h2><p>Choose anything you want to explore. You can change your answers later.</p></div></div>
       <form className="stack" onSubmit={event=>{event.preventDefault();void action.run(async()=>{const list=await send<Career[]>('/careers','POST',{interests,strengths:strengths?[strengths]:[],goal});setResults(list)})}}>
         <div className="tag-row interests">{options.map(([value,label])=><Button type="button" variant={interests.includes(value)?'default':'outline'} aria-pressed={interests.includes(value)} key={value} onClick={()=>setInterests(previous=>previous.includes(value)?previous.filter(v=>v!==value):[...previous,value])}>{interests.includes(value)&&<Check size={14}/>} {label}</Button>)}</div>
@@ -46,7 +46,7 @@ export function GapPage() {
   const role=chosen||profile.data?.data.target||'software'
   const job=query.get('job')
   const results=useData<Gap>('/gaps/'+role+(job?'?opportunity_id='+encodeURIComponent(job):''))
-  return <div className="stack"><PageTitle title="Skill gaps" description="Turn the role’s requirements into a short list of evidence to build."/>
+  return <div className="stack"><PageTitle title="What skills am I missing?" description="Turn the role’s requirements into a short list of evidence to build."/>
     <Surface className="gap-controls"><div className="title-icon"><span className="feature-icon mint"><Target size={20}/></span><div><h2>{job?'Selected opportunity':'Compare role requirements'}</h2><p>{job?'The skills below come from the linked opportunity.':'Choose a role to compare it with your confirmed profile.'}</p></div></div><RoleSelect value={role} onChange={setChosen}/></Surface>
     <Wait loading={results.loading} error={results.error} retry={results.reload}>{results.data&&<><Surface><SectionTitle title="Evidence breakdown"/><EvidenceRows items={results.data.evidence}/></Surface>
       <Surface><SectionTitle title="What to practice" action={<ActionLink to={'/workspace/roadmap?role='+role+(job?'&job='+job:'')}>Build a roadmap <ArrowRight size={15}/></ActionLink>}/>{results.data.practice.length?results.data.practice.map(item=><div className="evidence-row" key={item.skill}><div><strong>{item.skill}</strong><small>{item.task}</small></div></div>):<p className="muted">There are no additional priorities in this comparison. Use a roadmap to strengthen your existing evidence.</p>}</Surface></>}</Wait>
@@ -87,7 +87,7 @@ export function RoadmapPage() {
       setCreated(plan);setEdit(false)
     },regenerate?'Roadmap updated.':'Roadmap created.')
   }
-  return <div className="stack"><PageTitle title="Learning roadmap" description="A practical plan built from your target role, evidence and available time." action={current&&!edit&&<Button variant="outline" onClick={()=>{setEdit(true);setChosen(current.role)}}><Plus size={15}/> Adjust schedule</Button>}/>
+  return <div className="stack"><PageTitle title="My preparation plan" description="A practical plan built from your target role, evidence and available time." action={current&&!edit&&<Button variant="outline" onClick={()=>{setEdit(true);setChosen(current.role)}}><Plus size={15}/> Adjust schedule</Button>}/>
     <Feedback error={action.error} message={action.message}/>
     <Wait loading={plans.loading} error={plans.error} retry={plans.reload}>{plans.data&&<>
       {(!current||edit)&&<Surface><div className="title-icon"><span className="feature-icon purple"><Map size={20}/></span><div><h2>Plan your preparation</h2><p>Choose the role, time and practice style you can commit to.</p></div></div>

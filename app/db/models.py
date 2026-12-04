@@ -143,6 +143,7 @@ class Application(Base):
     checklist: Mapped[list] = mapped_column(JSON, default=list)
     reminder_on: Mapped[str | None] = mapped_column(String(10))
     assessment_on: Mapped[str | None] = mapped_column(String(10))
+    interview_on: Mapped[str | None] = mapped_column(String(10))
     reminder_read_key: Mapped[str | None] = mapped_column(String(64))
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
@@ -172,3 +173,10 @@ class Audit(Base):
     action: Mapped[str] = mapped_column(String(70))
     detail: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class ChatWorkspace(Base):
+    __tablename__ = "chat_workspaces"
+    user_id: Mapped[str] = user_fk(primary_key=True)
+    state: Mapped[dict] = mapped_column(JSON, default=dict)
+    revision: Mapped[int] = mapped_column(default=1)

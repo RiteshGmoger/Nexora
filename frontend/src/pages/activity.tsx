@@ -15,14 +15,15 @@ function ApplicationEditor({item,onUpdate}:{item:Application;onUpdate:(item:Appl
   const [checks,setChecks]=useState(item.checklist.join('\n'))
   const [reminder,setReminder]=useState(item.reminder_on||'')
   const [assessment,setAssessment]=useState(item.assessment_on||'')
+  const [interview,setInterview]=useState(item.interview_on||'')
   const [followUp,setFollowUp]=useState(false)
   const action=useAction()
   return <Surface className="application-editor">
     <div className="title-icon"><ListingMark company={item.job.company}/><div><h2>{item.job.title}</h2><p>{item.job.company}{item.job.demo?' · Synthetic demo listing':''}</p></div></div>
-    {item.needs_attention&&<div className="feedback"><CalendarDays size={16}/> A reminder, assessment or application deadline is due.</div>}
-    <form className="stack" onSubmit={event=>{event.preventDefault();void action.run(async()=>{onUpdate(await send<Application>('/applications/'+item.opportunity_id,'PUT',{status,notes,checklist:lines(checks),reminder_on:reminder||null,assessment_on:assessment||null}))},'Application updated.')}}>
+    {item.needs_attention&&<div className="feedback"><CalendarDays size={16}/> An application deadline, follow-up, assessment or interview is due.</div>}
+    <form className="stack" onSubmit={event=>{event.preventDefault();void action.run(async()=>{onUpdate(await send<Application>('/applications/'+item.opportunity_id,'PUT',{status,notes,checklist:lines(checks),reminder_on:reminder||null,assessment_on:assessment||null,interview_on:interview||null}))},'Application updated.')}}>
       <div className="form-grid"><label>Application stage<select value={status} onChange={event=>setStatus(event.target.value)}>{stages.map(stage=><option key={stage}>{stage}</option>)}</select></label>
-        <label>Reminder date<Input type="date" value={reminder} onChange={event=>setReminder(event.target.value)}/></label><label>Assessment or interview date<Input type="date" value={assessment} onChange={event=>setAssessment(event.target.value)}/></label></div>
+        <label>Reminder date<Input type="date" value={reminder} onChange={event=>setReminder(event.target.value)}/></label><label>Assessment date<Input type="date" value={assessment} onChange={event=>setAssessment(event.target.value)}/></label><label>Interview date<Input type="date" value={interview} onChange={event=>setInterview(event.target.value)}/></label></div>
       <div className="form-grid"><label>Notes<textarea rows={3} value={notes} maxLength={5000} onChange={event=>setNotes(event.target.value)}/></label><label>Document checklist<textarea rows={3} value={checks} onChange={event=>setChecks(event.target.value)} placeholder="One item per line"/></label></div>
       <div className="actions"><Button type="submit" disabled={action.busy}><Busy busy={action.busy}>Save application</Busy></Button>
         {item.job.url&&item.job.status==='active'&&<Button variant="outline" render={<a href={item.job.url} target="_blank" rel="noreferrer">Original application <ArrowUpRight size={15}/></a>}/>}
@@ -41,7 +42,7 @@ export function ApplicationsPage() {
   const [filter,setFilter]=useState('')
   const [updated,setUpdated]=useState<Record<string,Application>>({})
   const rows=(apps.data||[]).map(item=>updated[item.id]||item)
-  return <div className="stack"><PageTitle title="Applications" description="Track your own applications, documents, deadlines and next steps." action={<ActionLink to="/workspace/opportunities">Find opportunities <ArrowRight size={15}/></ActionLink>}/>
+  return <div className="stack"><PageTitle title="Applications" description="Log applications you made on company websites. Nexora does not submit them." action={<ActionLink to="/workspace/opportunities">Find jobs <ArrowRight size={15}/></ActionLink>}/>
     <Wait loading={apps.loading} error={apps.error} retry={apps.reload}>{apps.data&&(rows.length?
       <div className="application-layout"><Surface className="application-list">
         <label>Filter by stage<select value={filter} onChange={event=>setFilter(event.target.value)}><option value="">All stages</option>{stages.map(stage=><option key={stage}>{stage}</option>)}</select></label>

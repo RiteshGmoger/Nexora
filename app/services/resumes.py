@@ -85,10 +85,10 @@ def extract(filename, data, parser):
             sections[section].append(line[:360])
     edu = sections.get("education", [])[:5]
     year = next((int(y) for line in edu for y in re.findall(r"\b20[1-5]\d\b", line)[-1:]), None)
-    degree = next((m.group(0) for line in edu if (m := re.search(r"\b(?:B\.?Tech|B\.?Sc|B\.?E|M\.?Tech|M\.?Sc|PhD|Bachelor(?: of [A-Za-z ]{3,40})?)\b", line, re.I))), "")
+    degree = next((m.group(0) for line in edu if (m := re.search(r"\b(?:B\.?Tech|B\.?Sc|B\.?E|M\.?Tech|M\.?Sc|B\.?C\.?A|M\.?C\.?A|B\.?Com|M\.?Com|PhD|Bachelor(?: of [A-Za-z ]{3,40})?)\b", line, re.I))), "")
     fragments = [value.strip(" ,–—-") for line in edu for value in re.split(r"[·|]", line)]
     university = next((part for part in fragments if len(part) <= 140 and re.search(r"\b(university|institute|college|polytechnic)\b", part, re.I)), "")
-    branch = next((m.group(0) for line in edu if (m := re.search(r"\b(?:computer science|information technology|electrical engineering|mechanical engineering|mathematics|economics|statistics)\b", line, re.I))), "")
+    branch = next((m.group(0) for line in edu if (m := re.search(r"\b(?:computer science|CSE|information technology|electrical engineering|mechanical engineering|mathematics|economics|statistics)\b", line, re.I))), "")
     links = [u.rstrip(".,)") for u in re.findall(r"https?://[^\s<>\"]{4,300}", text)[:16]]
     projects = (sections.get("projects") or sections.get("project") or [])[:12]
     experience = [x for key, values in sections.items() if "experience" in key or "internship" in key for x in values][:16]

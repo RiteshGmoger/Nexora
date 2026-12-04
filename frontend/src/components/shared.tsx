@@ -44,8 +44,8 @@ export function JobRow({job}:{job:Job}) {
   return <Link className="job-row" to={'/workspace/opportunities/'+job.id}><ListingMark company={job.company}/><span className="job-main"><strong>{job.title}</strong><small>{job.company} · {job.location || 'Location not specified'}</small></span><span className="job-labels">{job.demo&&<Badge variant="outline">Demo listing</Badge>}{job.employment&&<Badge variant="secondary">{job.employment}</Badge>}</span><ArrowRight size={16} className="arrow"/></Link>
 }
 export function EvidenceRows({items}:{items:Evidence[]}) {
-  if (!items.length) return <p className="muted">This listing has no structured skill requirements.</p>
-  return <div className="evidence-list">{items.map(item=><div className="evidence-row" key={item.skill}><div><strong>{item.skill}</strong><small>{item.requirement} · {item.detail}</small></div><Badge variant="outline" className={item.state==='Demonstrated'?'positive':''}>{item.state}</Badge></div>)}</div>
+  if (!items.length) return <p className="muted">This listing has no skills Nexora could compare.</p>
+  return <div className="evidence-list">{items.map(item=><div className="evidence-row" key={item.skill}><div><strong>{item.skill}</strong><small>{item.requirement} · {item.detail}</small></div><Badge variant="outline" className={item.state==='Demonstrated'?'positive':''}>{item.state==='Demonstrated'?'Student provided an example':item.state==='Declared'?'Student reported':item.state}</Badge></div>)}</div>
 }
 export function MatchView({value}:{value:Match}) {
   return <div className="stack"><div className="match-summary"><div><span>Eligibility</span><strong>{value.eligibility}</strong></div><div><span>Skill compatibility</span><strong>{value.compatibility === null ? 'Not specified' : value.compatibility+'%'}</strong></div></div>

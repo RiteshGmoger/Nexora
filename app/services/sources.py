@@ -1,4 +1,5 @@
 """Read-only Greenhouse endpoint adapter. Based on Freehire's public board contract."""
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import re
 from datetime import date
@@ -9,6 +10,7 @@ from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 import httpx
 from sqlalchemy import select
 
+from app.dates import ist_today
 from app.db.models import Opportunity, Source, now
 from app.services.career import detected_skills
 
@@ -100,7 +102,22 @@ def requirements_from_sections(text):
             target = None
         elif target is not None:
             target.extend(skill for skill in detected_skills(line) if skill not in target)
-    return {"required": required, "preferred": [s for s in preferred if s not in required]}
+    requirements = {"required": required, "preferred": [s for s in preferred if s not in required]}
+    for line in text.splitlines():
+        years = re.search(r"\b(?:class of|graduat(?:e|ing|ion(?: year)?)\s+(?:in|by|of))\s+(20[2-9]\d)(?![\d-])(?:\s*(?:,|or|and|/)\s*(20[2-9]\d))?\b", line, re.I)
+        if years and not re.search(r"\b(?:by|before|after|between|from)\b", line, re.I):
+            requirements.setdefault("years", []).extend(int(year) for year in years.groups() if year)
+        if re.search(r"\bno (?:prior |previous )?(?:work )?experience (?:is )?(?:required|necessary)\b", line, re.I):
+            requirements.setdefault("experience_years", 0)
+        elif minimum := re.search(r"\b(?:at least|minimum(?: of)?)\s+(\d{1,2})\+?\s+years? (?:of )?.{0,25}\bexperience\b", line, re.I):
+            requirements["experience_years"] = max(requirements.get("experience_years", 0), int(minimum[1]))
+        if re.search(r"\bmust (?:already )?be (?:legally )?(?:authori[sz]ed|eligible) to work\b", line, re.I):
+            requirements.setdefault("work_authorisation", line[:350])
+        if re.search(r"\b(?:must be based in|must reside in|must be located in)\b", line, re.I):
+            requirements.setdefault("location_requirement", line[:350])
+    if "years" in requirements:
+        requirements["years"] = sorted(set(requirements["years"]))
+    return requirements
 
 
 def configured_boards(raw):
@@ -170,10 +187,10 @@ def map_posting(job):
             parts = value if isinstance(value, list) else str(value).split(",")
             if parts and all(re.fullmatch(r"20[2-9]\d", str(part).strip()) for part in parts):
                 requirements["years"] = sorted({int(part) for part in parts})
-        elif name in {"eligible degrees", "eligible degree programmes", "eligible degree programs"}:
+        elif name in {"eligible degrees", "eligible degree programmes", "eligible degree programs", "eligible branches", "eligible majors"}:
             parts = value if isinstance(value, list) else value.split(",") if isinstance(value, str) else []
             if parts and all(isinstance(part, str) and part.strip() for part in parts):
-                requirements["degrees"] = [part.strip()[:80] for part in parts][:15]
+                requirements["branches" if name in {"eligible branches", "eligible majors"} else "degrees"] = [part.strip()[:80] for part in parts][:15]
         elif name in {"minimum experience years", "minimum years of experience"}:
             if value is not None and re.fullmatch(r"\d{1,2}(?:\.\d)?", str(value)):
                 requirements["experience_years"] = float(value)
@@ -195,24 +212,34 @@ def map_posting(job):
                 published=job.get("first_published")[:30] if isinstance(job.get("first_published"), str) else None)
 
 
+def collect_board(slug, fetch):
+    endpoint = f"{BASE}/{quote(slug)}/jobs"
+    try:
+        raw = fetch(endpoint)
+        if not isinstance(raw, list):
+            raise ValueError("Board response is missing a job list.")
+        return endpoint, [map_posting(job) for job in raw], None
+    except (ValueError, TypeError) as exc:
+        return endpoint, [], str(exc)
+
+
 def refresh(db, boards, fetch=fetch_board):
+    targets = list(configured_boards(boards))
+    if not targets:
+        return []
+    with ThreadPoolExecutor(max_workers=min(5, len(targets))) as workers:
+        fetched = list(workers.map(lambda target: collect_board(target[0], fetch), targets))
     results = []
-    for slug, company in configured_boards(boards):
+    for (slug, company), (endpoint, mapped, error) in zip(targets, fetched):
         source_id = f"greenhouse:{slug}"
-        endpoint = f"{BASE}/{quote(slug)}/jobs"
         source = db.get(Source, source_id)
         if source is None:
             source = Source(id=source_id, label=f"{company} · Greenhouse", url=endpoint)
             db.add(source)
         source.last_attempt = now()
-        try:
-            raw = fetch(endpoint)
-            if not isinstance(raw, list):
-                raise ValueError("Board response is missing a job list.")
-            mapped = [map_posting(job) for job in raw]
-        except (ValueError, TypeError) as exc:
-            source.error = str(exc)
-            results.append(dict(source=source.label, error=source.error, count=0))
+        if error:
+            source.error = error
+            results.append(dict(source=source.label, error=error, count=0))
             continue
         existing = list(db.scalars(select(Opportunity).where(Opportunity.source_id == source_id)))
         by_external = {row.external_id: row for row in existing}
@@ -246,4 +273,4 @@ def refresh(db, boards, fetch=fetch_board):
 
 
 def status_of(job):
-    return "expired" if job.status == "active" and job.deadline and job.deadline < date.today().isoformat() else job.status
+    return "expired" if job.status == "active" and job.deadline and job.deadline < ist_today().isoformat() else job.status

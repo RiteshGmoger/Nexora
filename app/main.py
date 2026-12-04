@@ -1,6 +1,6 @@
 """Student workspace HTTP API."""
 from contextlib import asynccontextmanager
-from datetime import date, timedelta
+from datetime import timedelta
 import hashlib
 import logging
 from pathlib import Path
@@ -9,15 +9,19 @@ from threading import Lock
 from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
+from fastapi.exceptions import RequestValidationError
+from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.responses import JSONResponse
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import Settings
+from app.dates import ist_today
+from app.chat_routes import install as install_chat
 from app.db.engine import make_engine, migrate
 from app.db.models import (
-    Application, ApplicationEvent, Assessment, Audit, Interview, Opportunity, Profile, Resume, Roadmap,
+    Application, ApplicationEvent, Assessment, Audit, ChatWorkspace, Interview, Opportunity, Profile, Resume, Roadmap,
     SessionToken, Source, Task, User, now,
 )
 from app.db.seed_demo import PERSONAS, copy_workspace, demo_email, seed
@@ -78,6 +82,12 @@ def create_app(settings=None):
     api = FastAPI(title="Nexora CareerBridge", lifespan=lifespan)
     api.state.engine = engine
 
+    @api.exception_handler(RequestValidationError)
+    async def validation_error(request, exc):
+        if request.url.path == "/api/chat/connection":
+            return JSONResponse({"detail": "Enter a valid DeepSeek API key."}, status_code=422)
+        return await request_validation_exception_handler(request, exc)
+
     @api.middleware("http")
     async def boundary(request, call_next):
         if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
@@ -117,8 +127,11 @@ def create_app(settings=None):
     def sign_in(user, request, response, db):
         if user.demo:
             # Bound the lifetime of inactive temporary workspaces.
-            db.execute(delete(User).where(User.demo.is_(True), User.template.is_(False),
-                User.created_at < now() - timedelta(days=7)))
+            expired = select(User.id).where(User.demo.is_(True), User.template.is_(False),
+                User.created_at < now() - timedelta(days=7))
+            for user_id in db.scalars(expired):
+                api.state.deepseek_keys.remove(user_id)
+            db.execute(delete(User).where(User.id.in_(expired)))
         previous = request.cookies.get("nexora_session")
         if previous:
             db.execute(delete(SessionToken).where(SessionToken.digest == token_digest(previous)))
@@ -232,12 +245,21 @@ def create_app(settings=None):
     def get_profile(db: Session = Db, user: User = Student):
         return record(profile_of(db, user), "user_id")
 
+    def profile_data(input, profile, resume=None):
+        data = input.model_dump()
+        evidence = {item["name"].casefold() for item in profile.data.get("skills", []) if item.get("resume_supported")}
+        if resume:
+            evidence.update(item["name"].casefold() for item in resume.extracted.get("skills", []))
+        for item in data["skills"]:
+            item["resume_supported"] = item["name"].casefold() in evidence
+        return data
+
     @api.put("/api/profile")
     def update_profile(input: ProfileData, db: Session = Db, user: User = Student):
         if input.target:
             selected_role(input.target)
         profile = profile_of(db, user)
-        profile.data = input.model_dump()
+        profile.data = profile_data(input, profile)
         profile.onboarding_done = True
         if input.name:
             user.name = input.name
@@ -293,7 +315,7 @@ def create_app(settings=None):
         if input.target:
             selected_role(input.target)
         profile = profile_of(db, user)
-        profile.data = input.model_dump()
+        profile.data = profile_data(input, profile, row)
         profile.onboarding_done = True
         if input.name:
             user.name = input.name
@@ -341,7 +363,7 @@ def create_app(settings=None):
             linked = linked.where(or_(*(col.icontains(phrase, autoescape=True) for col in (Opportunity.title, Opportunity.company, Opportunity.location, Opportunity.description))))
         if not show_closed:
             from sqlalchemy import or_
-            linked = linked.where(Opportunity.status == "active", or_(Opportunity.deadline.is_(None), Opportunity.deadline >= date.today().isoformat()))
+            linked = linked.where(Opportunity.status == "active", or_(Opportunity.deadline.is_(None), Opportunity.deadline >= ist_today().isoformat()))
         for text, col in ((employment, Opportunity.employment), (workplace, Opportunity.workplace), (category, Opportunity.category)):
             if text:
                 linked = linked.where(col.icontains(text[:100], autoescape=True))
@@ -486,10 +508,10 @@ def create_app(settings=None):
             db.add(row)
         old_stage = row.status
         for name, value in input.model_dump(mode="json", exclude_unset=True).items():
-            if value is not None or name in {"reminder_on", "assessment_on"}:
+            if value is not None or name in {"reminder_on", "assessment_on", "interview_on"}:
                 setattr(row, name, value)
         row.status = row.status or "Saved"
-        if set(input.model_fields_set) & {"reminder_on", "assessment_on", "status"}:
+        if set(input.model_fields_set) & {"reminder_on", "assessment_on", "interview_on", "status"}:
             current = reminders.due_reminder(row, job)
             if current is None or not current["read"]:
                 row.reminder_read_key = None
@@ -548,16 +570,21 @@ def create_app(settings=None):
     def export(db: Session = Db, user: User = Student):
         own_models = (Assessment, Interview, Audit)
         data = {model.__tablename__: [record(row, "user_id") for row in db.scalars(select(model).where(model.user_id == user.id))] for model in own_models}
-        return {**data, "account": public_user(user), "profile": get_profile(db, user), "resumes": list_resumes(db, user),
+        chat = db.get(ChatWorkspace, user.id)
+        return {**data, "chat": chat.state if chat else {}, "account": public_user(user), "profile": get_profile(db, user), "resumes": list_resumes(db, user),
                 "roadmaps": plans(db, user), "applications": applications(db, user)}
 
     @api.delete("/api/account")
     def delete_account(response: Response, db: Session = Db, user: User = Student):
+        api.state.deepseek_keys.remove(user.id)
         db.delete(user)
         db.commit()
         response.delete_cookie("nexora_session")
         return {"ok": True}
 
+    install_chat(api, engine=engine, settings=settings, Db=Db, Student=Student, profile_of=profile_of,
+                 visible_job=visible_job, job_dict=job_dict, owned=owned, write_application=write_application,
+                 create_plan=create_plan, refresh_lock=refresh_lock)
     return api
 
 

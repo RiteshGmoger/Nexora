@@ -1,6 +1,6 @@
 """Local career catalog, matching and preparation rules."""
 import re
-from datetime import date
+from app.dates import ist_today
 
 CATALOG = {
     "software": ("Software engineering", "Design and ship reliable applications with a team.", ["programming", "building", "logic"], ["Python", "Git", "Data structures", "SQL"], "Explore frontend, backend, and systems tasks through a small product you can ship."),
@@ -69,14 +69,22 @@ def recommend(profile: dict, interests: list[str]):
     return [row for _, row in sorted(results, key=lambda item: -item[0])]
 
 
+def degree_key(value):
+    text = re.sub(r"[^a-z]", "", str(value).casefold())
+    equivalents = {"bacheloroftechnology": "btech", "bachelorofengineering": "be",
+                   "bachelorofcomputerapplications": "bca", "masterofcomputerapplications": "mca"}
+    return equivalents.get(text, text)
+
+
 def assess(profile: dict, requirements: dict, *, location=None, employment=None, deadline=None, status="active"):
     checks = []
-    for field, label in (("graduation_year", "Graduation year"), ("degree", "Degree")):
-        options = requirements.get("years" if field == "graduation_year" else "degrees") or []
+    for field, label, requirement in (("graduation_year", "Graduation year", "years"), ("degree", "Degree", "degrees"), ("branch", "Branch", "branches")):
+        options = requirements.get(requirement) or []
         if not options:
             continue
         value = profile.get(field)
-        valid = value is not None and str(value).strip().casefold() in {str(v).strip().casefold() for v in options}
+        normalise = degree_key if field == "degree" else lambda text: str(text).strip().casefold()
+        valid = value is not None and normalise(value) in {normalise(v) for v in options}
         state = "Unverified" if not value else ("Met" if valid else "Unmet")
         checks.append(dict(label=label, state=state, detail=f"Listing: {', '.join(map(str, options))}. Profile: {value or 'Not specified'}."))
     if requirements.get("experience_years") is not None:
@@ -84,6 +92,9 @@ def assess(profile: dict, requirements: dict, *, location=None, employment=None,
         minimum = requirements["experience_years"]
         state = "Unverified" if years is None else ("Met" if years >= minimum else "Unmet")
         checks.append(dict(label="Experience", state=state, detail=f"Listing: {minimum} years. Profile: {years if years is not None else 'Not specified'}."))
+    for requirement in ("work_authorisation", "location_requirement"):
+        if detail := requirements.get(requirement):
+            checks.append(dict(label=requirement.replace("_", " ").capitalize(), state="Unverified", detail=detail))
     for qualification in requirements.get("qualifications", []):
         checks.append(dict(label="Qualification", state="Unverified", detail=qualification))
     evidence = []
@@ -113,8 +124,8 @@ def assess(profile: dict, requirements: dict, *, location=None, employment=None,
             matches = preference.casefold() in value.casefold()
             reasons.append(f"{label}: {value} {'matches' if matches else 'differs from'} your preference for {preference}.")
     if any(row["state"] == "Demonstrated" for row in evidence):
-        reasons.append("Confirmed profile evidence supports one or more listed skills.")
-    unavailable = status != "active" or (deadline and deadline < date.today().isoformat())
+        reasons.append("Your profile includes student-reported examples for some listed skills.")
+    unavailable = status != "active" or (deadline and deadline < ist_today().isoformat())
     eligibility = "Listing closed" if unavailable else (
         "Requirements unmet" if any(c["state"] == "Unmet" for c in checks)
         else "Needs verification" if not checks or any(c["state"] == "Unverified" for c in checks)

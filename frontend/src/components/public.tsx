@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowDownRight, ArrowLeft, ArrowRight, ArrowUpRight, AudioLines, BookOpen, BriefcaseBusiness, Check, CirclePlay, Compass, FileText, Fingerprint, Layers3, Map, Orbit, Search, Sparkles, Target, Waypoints } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
 import { Link, useLocation, useNavigate } from 'react-router'
-import { useEffect, useState, type PointerEvent } from 'react'
+import { useEffect, useState } from 'react'
 import { send, useAction, useData, type Person, type Persona, type Showcase } from '@/api'
 import { ActionLink, Brand, Busy, Empty, Entrance, Feedback, MatchView, Surface, Wait } from './shared'
 import { Button } from './ui/button'
@@ -27,32 +27,13 @@ const stages = [
 
 export function PublicNav() {
   return <header className="public-nav wrap"><Brand light/><nav aria-label="Public navigation">
-    <Link className="desktop-nav-link" to="/#features">Features</Link><Link to="/showcase">Showcase</Link><Link className="desktop-nav-link" to="/#how">How it works</Link>
+    <Link className="desktop-nav-link" to="/about#features">Features</Link><Link to="/showcase">Showcase</Link><Link className="desktop-nav-link" to="/about#how">How it works</Link>
   </nav><div className="nav-actions"><Link to="/login" className="login-link">Sign in</Link><ActionLink to="/signup">Get started <ArrowUpRight size={14}/></ActionLink></div></header>
 }
 function HeroVisual({data}:{data:Showcase|null}) {
   const reduced = useReducedMotion()
-  function moveLight(event: PointerEvent<HTMLDivElement>) {
-    if (reduced || event.pointerType !== 'mouse') return
-    const surface = event.currentTarget
-    const bounds = surface.getBoundingClientRect()
-    const x = (event.clientX - bounds.left) / bounds.width
-    const y = (event.clientY - bounds.top) / bounds.height
-    surface.style.setProperty('--light-x', `${x * 100}%`)
-    surface.style.setProperty('--light-y', `${y * 100}%`)
-    surface.style.setProperty('--glass-x', `${(x - .5) * 24}px`)
-    surface.style.setProperty('--glass-y', `${(y - .5) * 19}px`)
-  }
-  return <div className="hero-visual" onPointerMove={moveLight} onPointerLeave={event => {
-    for (const property of ['--light-x', '--light-y', '--glass-x', '--glass-y']) {
-      event.currentTarget.style.removeProperty(property)
-    }
-  }}>
-    <div className="hero-stage" aria-hidden="true">
-      <span className="stage-guides horizontal"/><span className="stage-guides vertical"/>
-      <div className="hero-halo"/><div className="hero-prism"/><div className="hero-orb-offset"><div className="hero-orb"><div/><div/><div/></div></div>
-      <span className="stage-dot d1"/><span className="stage-dot d2"/><span className="stage-dot d3"/>
-    </div>
+  return <div className="hero-visual">
+    <div className="hero-stage" aria-hidden="true"/>
     <MotionLink to="/showcase?stage=resume" className="floating-card float-resume" initial={reduced?false:{opacity:0,x:-8,y:8}} animate={{opacity:1,x:0,y:0}} transition={{delay:.18,duration:.48}}>
       <span className="float-icon violet"><FileText size={18}/></span><span><strong>Resume review</strong><small>{data ? data.resume.filename : 'Review extracted details'}</small></span><Check size={15} className="float-check"/>
     </MotionLink>
@@ -146,13 +127,13 @@ export function DemoPage() {
   const navigate = useNavigate()
   return <div className="public dark-landing showcase"><PublicNav/><main className="wrap"><header className="showcase-title"><Link to="/" className="back-link"><ArrowLeft size={15}/> Back to Nexora</Link><div className="section-kicker"><span/> LIVE DEMO</div><h1>Choose a student profile.</h1><p>Each persona opens a private demo workspace with synthetic records. You can edit profiles, generate plans and try the student tools.</p></header>
     <Feedback error={action.error}/><Wait loading={personas.loading} error={personas.error} retry={personas.reload}>{personas.data&&
-      (personas.data.length?<div className="persona-grid">{personas.data.map(persona=><Surface key={persona.id}><div className="avatar">{persona.name.split(' ').map(part=>part[0]).join('')}</div><h2>{persona.name}</h2><Badge variant="outline">{persona.role}</Badge><p>{persona.description}</p><Button disabled={action.busy} onClick={()=>void action.run(async()=>{await send('/demo/'+persona.id,'POST'); navigate('/workspace')})}>Open workspace <ArrowRight size={16}/></Button></Surface>)}</div>:<Empty title="Demo is unavailable">Create an account to use a personal workspace.</Empty>)}</Wait></main></div>
+      (personas.data.length?<div className="persona-grid">{personas.data.map(persona=><Surface key={persona.id}><div className="avatar">{persona.name.split(' ').map(part=>part[0]).join('')}</div><h2>{persona.name}</h2><Badge variant="outline">{persona.role}</Badge><p>{persona.description}</p><Button disabled={action.busy} onClick={()=>void action.run(async()=>{await send('/demo/'+persona.id,'POST'); navigate('/workspace/overview')})}>Open workspace <ArrowRight size={16}/></Button></Surface>)}</div>:<Empty title="Demo is unavailable">Create an account to use a personal workspace.</Empty>)}</Wait></main></div>
 }
 export function AuthPage({register}:{register:boolean}) {
   const action=useAction()
   const navigate=useNavigate()
   return <div className="public dark-landing auth"><PublicNav/><main className="wrap auth-main"><Entrance><Surface className="auth-panel"><div className="section-kicker"><span/> STUDENT WORKSPACE</div><h1>{register?'Create your workspace':'Welcome back'}</h1><p>{register?'Explore career paths and start a plan at your own pace.':'Sign in to your Nexora workspace.'}</p>
-    <form className="stack" onSubmit={event=>{event.preventDefault();const form=new FormData(event.currentTarget);void action.run(async()=>{await send('/auth/'+(register?'register':'login'),'POST',Object.fromEntries(form));navigate(register?'/workspace/profile':'/workspace')})}}>
+    <form className="stack" onSubmit={event=>{event.preventDefault();const form=new FormData(event.currentTarget);void action.run(async()=>{await send('/auth/'+(register?'register':'login'),'POST',Object.fromEntries(form));navigate('/workspace')})}}>
       {register&&<label>Full name<Input name="name" autoComplete="name" maxLength={100} required/></label>}
       <label>Email<Input name="email" type="email" autoComplete="email" required/></label>
       <label>Password<Input name="password" type="password" autoComplete={register?'new-password':'current-password'} minLength={8} maxLength={128} required/></label>
