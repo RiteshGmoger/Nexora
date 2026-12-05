@@ -1,11 +1,15 @@
 """Local career catalog, matching and preparation rules."""
 import re
+
 from app.dates import ist_today
+from app.services import practice
 
 
 def skill_key(value):
     key = value.strip().casefold()
-    return {"dsa": "data structures", "cpp": "c++", "js": "javascript", "ts": "typescript"}.get(key, key)
+    return "data structures" if practice.check_topic(key) == "dsa" else {
+        "cpp": "c++", "js": "javascript", "ts": "typescript"
+    }.get(key, key)
 
 CATALOG = {
     "software": ("Software engineering", "Design and ship reliable applications with a team.", ["programming", "building", "logic"], ["Python", "Git", "Data structures", "SQL"], "Explore frontend, backend, and systems tasks through a small product you can ship."),
@@ -36,6 +40,7 @@ RESOURCES = {
     "Docker": ("Docker getting started", "https://docs.docker.com/get-started/"),
     "Pandas": ("pandas getting started", "https://pandas.pydata.org/docs/getting_started/"),
     "Machine learning": ("Machine Learning Crash Course", "https://developers.google.com/machine-learning/crash-course"),
+    "Kubernetes": ("Kubernetes basics", "https://kubernetes.io/docs/tutorials/kubernetes-basics/"),
 }
 
 EXERCISES = {
@@ -47,7 +52,12 @@ EXERCISES = {
     "Statistics": "Compare two samples and describe uncertainty around their estimated means.",
     "Probability": "Derive a conditional probability, then validate it by simulation.",
     "Docker": "Containerize a small API, add a health check and reproduce the build from scratch.",
+    "Kubernetes": "Deploy a small service, check its rollout and record how you recovered from a failed update.",
 }
+
+RESOURCES = {skill_key(skill): resource for skill, resource in RESOURCES.items()}
+EXERCISES = {skill_key(skill): exercise for skill, exercise in EXERCISES.items()}
+DEFAULT_EXERCISE = "Build one small example and explain how you know it works."
 
 QUALIFICATIONS = {
     "quant-research": "Strong probability, statistics and research evidence. Some employers request postgraduate study.",
@@ -97,22 +107,33 @@ def degree_key(value):
     return equivalents.get(text, text)
 
 
+def branch_key(value):
+    text = re.sub(r"[^a-z]", "", str(value).casefold())
+    return {"cse": "computerscience", "computerscienceandengineering": "computerscience",
+            "it": "informationtechnology"}.get(text, text)
+
+
 def assess(profile: dict, requirements: dict, *, location=None, employment=None, deadline=None, status="active", workplace=None):
     checks = []
-    for field, label, requirement in (("graduation_year", "Graduation year", "years"), ("degree", "Degree", "degrees"), ("branch", "Branch", "branches")):
+    for field, label, requirement, normalise in (
+        ("graduation_year", "Graduation year", "years", str),
+        ("degree", "Degree", "degrees", degree_key),
+        ("branch", "Branch", "branches", branch_key),
+    ):
         options = requirements.get(requirement) or []
         if not options:
             continue
         value = profile.get(field)
-        normalise = degree_key if field == "degree" else lambda text: str(text).strip().casefold()
         valid = value is not None and normalise(value) in {normalise(v) for v in options}
         state = "Unverified" if not value else ("Met" if valid else "Unmet")
         checks.append(dict(label=label, state=state, detail=f"Listing: {', '.join(map(str, options))}. Profile: {value or 'Not specified'}."))
     if requirements.get("experience_years") is not None:
         years = profile.get("experience_years")
         minimum = requirements["experience_years"]
-        state = "Unverified" if years is None else ("Met" if years >= minimum else "Unmet")
-        checks.append(dict(label="Experience", state=state, detail=f"Listing: {minimum} years. Profile: {years if years is not None else 'Not specified'}."))
+        state = "Met" if minimum == 0 else ("Unverified" if years is None else ("Met" if years >= minimum else "Unmet"))
+        detail = ("The listing says no prior experience is required." if minimum == 0
+                  else f"Listing: {minimum} years. Profile: {years if years is not None else 'Not specified'}.")
+        checks.append(dict(label="Experience", state=state, detail=detail))
     for requirement in ("work_authorisation", "location_requirement"):
         if detail := requirements.get(requirement):
             checks.append(dict(label=requirement.replace("_", " ").capitalize(), state="Unverified", detail=detail))
@@ -142,7 +163,8 @@ def assess(profile: dict, requirements: dict, *, location=None, employment=None,
                 state, detail = "Declared", "Add a project, exercise or experience that demonstrates this skill."
             else:
                 state, detail = "Missing evidence", "This skill has no entry in your confirmed profile."
-            evidence.append(dict(skill=skill, requirement=group, state=state, detail=detail))
+            evidence.append(dict(skill=skill, requirement=group, state=state, detail=detail,
+                                 resume_supported=bool(row and row.get("resume_supported"))))
     reasons = []
     for value, preference, label in ((location, profile.get("preferred_location"), "Location"), (employment, profile.get("employment"), "Employment type"), (workplace, profile.get("preferred_workplace"), "Work arrangement")):
         if value and preference:
@@ -158,27 +180,49 @@ def assess(profile: dict, requirements: dict, *, location=None, employment=None,
     return dict(eligibility=eligibility, checks=checks, evidence=evidence, compatibility=round(100 * score / total) if total else None, reasons=reasons)
 
 
+def practice_priorities(evidence):
+    return [dict(skill=row["skill"], requirement=row["requirement"], reason=row["detail"],
+                 task=EXERCISES.get(skill_key(row["skill"]), DEFAULT_EXERCISE))
+            for row in evidence if row["state"] in {"Declared", "Missing evidence"}]
+
+
 def plan_tasks(role: str, profile: dict, weeks: int, minutes: int, style: str, requirements: dict | None = None, *, difficulty=None):
     title, _, _, skills, _ = CATALOG[role]
-    required = requirements if requirements and (requirements.get("required") or requirements.get("preferred")) else dict(required=skills[:3], preferred=skills[3:])
-    evidence = assess(profile, required)["evidence"]
-    gaps = sorted((row for row in evidence if row["state"] not in {"Demonstrated", "Assessment passed"}), key=lambda row: row["requirement"] != "required")
-    topics = [row["skill"] for row in gaps] or skills[:2]
+    # None is a career plan. An empty mapping is a job with no parsed skills.
+    target = requirements if requirements is not None else dict(required=skills[:3], preferred=skills[3:])
+    evidence = assess(profile, target)["evidence"]
+    priorities = practice_priorities(evidence)
+    if not priorities:
+        topics = [row["skill"] for row in evidence] or skills
+        reason = ("Strengthen your example for this skill." if evidence else
+                  "Suggested role practice. Nexora found no skills to compare in this listing.")
+        priorities = [dict(skill=topic, reason=reason, task=EXERCISES.get(skill_key(topic), DEFAULT_EXERCISE))
+                      for topic in topics[:2]]
+    topics = [row["skill"] for row in priorities]
     challenge = {"beginner": "Start with one small worked example.", "intermediate": "Try it without notes and test a second case.",
                  "advanced": "Measure a trade-off and explain why your solution handles edge cases."}.get(difficulty, "")
     tasks = []
-    for index, topic in enumerate(topics):
-        label, link = RESOURCES.get(topic, ("MDN curriculum", "https://developer.mozilla.org/en-US/curriculum/"))
-        reason = next((row["detail"] for row in gaps if row["skill"] == topic), "Deepen your existing evidence with a fresh example.")
+    for index, row in enumerate(priorities):
+        topic = row["skill"]
+        resource = RESOURCES.get(skill_key(topic))
         tasks.append(dict(task_key="study:" + topic, week=min(weeks, index + 1), title=f"Practice {topic}",
-            detail=f"{reason} {EXERCISES.get(topic, 'Build one small example and explain how you know it works.')} " +
+            detail=f"{row['reason']} {row['task']} " +
                 ("Write a short explanation before coding." if style == "reading" else "Keep a short record of what you tried.") + (f" {challenge}" if challenge else ""),
-            resource=dict(title=label, url=link), minutes=min(45, minutes)))
+            resource=dict(title=resource[0], url=resource[1]) if resource else {}, minutes=min(45, minutes)))
+    quick_check = next(((index, topic) for index, topic in enumerate(topics)
+                        if practice.check_topic(topic) in practice.CHECKS), None)
+    if quick_check:
+        index, topic = quick_check
+        checkpoint = dict(task_key="checkpoint:" + skill_key(topic), week=min(weeks, index + 1), title=f"Check {topic}",
+                          detail="Try one short question without notes. Use the feedback to decide what to practise next.",
+                          resource=dict(title=f"Start {topic} check", url="/workspace", prompt=f"Check my {topic}"))
+    else:
+        checkpoint = dict(task_key="checkpoint:" + skill_key(topics[0]), week=1, title=f"Review your {topics[0]} practice",
+                          detail="Rerun your example with another input. Write down what worked and what you would change.",
+                          resource={})
     tasks.extend([
-        dict(task_key="project", week=max(1, weeks - 1), title="Work on a small project", detail=f"Combine {', '.join(topics[:2])} in a small project for {title.lower()}. Document the goal, your decisions, and how to reproduce the result.", resource=dict(title="GitHub README guidance", url="https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-readmes"), minutes=min(90, minutes)),
-        dict(task_key="checkpoint", week=max(1, weeks // 2), title="Check one priority skill",
-             detail=f"Try a question about {topics[0]} without notes. Ask Nexora in chat to check this skill, then revisit any mistake.",
-             resource=dict(title="Open AI chat", url="/workspace"), minutes=min(30, minutes)),
+        dict(task_key="project", week=max(min(weeks, len(topics[:2])), weeks - 1), title="Work on a small project", detail=f"Use {' and '.join(topics[:2])} in a small project for {title.lower()}. Document the goal, your decisions, and how to reproduce the result.", resource=dict(title="GitHub README guidance", url="https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-readmes"), minutes=min(90, minutes)),
+        dict(**checkpoint, minutes=min(30, minutes)),
         dict(task_key="interview", week=weeks, title="Practise explaining a project", detail="Explain one project decision, one failure mode and one improvement. Record what you want to revisit.", resource=dict(title="Open practice interviews", url="/workspace/interview"), minutes=min(45, minutes)),
     ])
     return tasks

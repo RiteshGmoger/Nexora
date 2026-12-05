@@ -2,11 +2,12 @@ import { ArrowLeft, ArrowRight, ArrowUpRight, Bookmark, BriefcaseBusiness, Check
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router'
 import { type Application, type Job, type JobPage, type Match, humanDate, send, useAction, useData } from '@/api'
-import { ActionLink, Busy, Empty, Feedback, JobRow, ListingMark, MatchView, PageTitle, SectionTitle, Surface, Wait } from '@/components/shared'
+import { ActionLink, Busy, Empty, Feedback, JobRow, ListingMark, MatchView, PageTitle, PracticePreview, SectionTitle, Surface, Wait } from '@/components/shared'
 import { useAccount } from '@/components/workspace'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { DropdownMenu, MenuLink } from '@/components/ui/dropdown-menu'
 
 type Source = {id:string;label:string;url:string;last_success:string|null;error:string|null}
 export function Opportunities() {
@@ -57,11 +58,15 @@ export function Opportunities() {
 }
 export function JobDetail() {
   const {id}=useParams()
+  return <JobDetailContent key={id} id={id??''}/>
+}
+function JobDetailContent({id}:{id:string}) {
   const {chatPath}=useAccount()
   const job=useData<Job>('/jobs/'+id)
   const apps=useData<Application[]>('/applications')
   const [match,setMatch]=useState<Match|null>(null)
   const action=useAction()
+  const check=useAction()
   const listing=job.data
   const tracked=apps.data?.find(item=>item.opportunity_id===id)
   return <div className="stack"><Link to="/workspace/opportunities" className="back-link"><ArrowLeft size={15}/> Find jobs</Link>
@@ -70,16 +75,27 @@ export function JobDetail() {
         <div className="tag-row">{listing.demo&&<Badge variant="outline">Synthetic demo listing</Badge>}<Badge variant="secondary">{listing.employment||'Employment not specified'}</Badge><Badge variant="outline">{listing.status}</Badge></div>
         <div className="actions">
           {(listing.apply_url||listing.url)&&listing.status==='active'&&<Button render={<a href={listing.apply_url||listing.url||undefined} target="_blank" rel="noreferrer">Open original application <ArrowUpRight size={16}/></a>}/>}
-          <Button variant="outline" render={<Link to={chatPath} state={{draft:"Can I apply for this job?",jobId:listing.id,focus:"job"}}>Ask AI about this job</Link>}/>
           {tracked?<ActionLink quiet to={'/workspace/applications?job='+listing.id}><Check size={16}/> {tracked.status} · View tracker</ActionLink>:<Button variant="outline" disabled={action.busy||apps.loading} onClick={()=>void action.run(async()=>{await send('/applications/'+id,'PUT',{});apps.reload()},'Opportunity saved.')}><Bookmark size={16}/> Save opportunity</Button>}
         </div><Feedback error={action.error} message={action.message}/>
       </Surface>
-      <Surface><SectionTitle title="Prepare for this job"/>
+      <Surface><SectionTitle title="Can I apply?" action={<Button variant="outline" disabled={check.busy}
+        onClick={()=>void check.run(async()=>setMatch(await send<Match>('/jobs/'+id+'/match','POST')))}>
+        <Busy busy={check.busy}>{!check.busy&&<Target size={16}/>} {match?'Recheck match':'Check my match'}</Busy>
+      </Button>}/>
+        <Feedback error={check.error}/>
+        {match?<MatchView value={match} sectioned/>:<p className="muted">Compare the employer’s listed requirements with your profile.</p>}
+      </Surface>
+      <Surface><SectionTitle title="Get ready for this job"/>
+        {match&&<PracticePreview match={match}/>}
         <div className="actions">
-          <ActionLink quiet to={'/workspace/roadmap?job='+listing.id}>Make a study plan</ActionLink>
-          <Button variant="outline" render={<Link to={chatPath} state={{draft:'Start a mock interview for this job.',jobId:listing.id,focus:'interview'}}>Mock interview</Link>}/>
-          <Button variant="outline" render={<Link to={chatPath} state={{draft:'Find public interview experiences for this job.',jobId:listing.id,focus:'interview_sources'}}>Find interview experiences</Link>}/>
-          <Button variant="outline" render={<Link to={chatPath} state={{draft:'Improve my resume for this job.',jobId:listing.id,focus:'resume'}}>Improve my resume</Link>}/>
+          <ActionLink to={'/workspace/roadmap?job='+listing.id}>Make a study plan <ArrowRight size={15}/></ActionLink>
+          <DropdownMenu align="start" trigger={<Button variant="outline">Ask Nexora</Button>}>
+            <MenuLink to={chatPath} state={{draft:'Can I apply for this job?',jobId:listing.id,focus:'job'}}>Can I apply?</MenuLink>
+            <MenuLink to={chatPath} state={{draft:'Start a mock interview for this job.',jobId:listing.id,focus:'interview'}}>Mock interview</MenuLink>
+            <MenuLink to={chatPath} state={{draft:'Find public interview experiences for this job.',jobId:listing.id,focus:'interview_sources'}}>Find interview experiences</MenuLink>
+            <MenuLink to={chatPath} state={{draft:'Improve my resume for this job.',jobId:listing.id,focus:'resume'}}>Improve my resume</MenuLink>
+          </DropdownMenu>
+          {match&&<Link className="text-link" to={'/workspace/gaps?job='+listing.id}>See all skill gaps <ArrowRight size={15}/></Link>}
         </div>
       </Surface>
       <div className="content-split"><Surface><SectionTitle title="About the role"/><p className="job-description">{listing.description||'Not specified'}</p>
@@ -89,9 +105,6 @@ export function JobDetail() {
       ].map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>{listing.source_error&&<Feedback error={listing.source_error}/>}
         {listing.source_url&&<a className="text-link" href={listing.source_url} target="_blank" rel="noreferrer">Open publishing source <ArrowUpRight size={14}/></a>}
       </Surface></div>
-      <Surface><SectionTitle title="Eligibility and skill evidence" action={<Button disabled={action.busy} onClick={()=>void action.run(async()=>setMatch(await send<Match>('/jobs/'+id+'/match','POST')))}><Busy busy={action.busy}><Target size={16}/> {match?'Recheck match':'Check my match'}</Busy></Button>}/>
-        <Feedback error={action.error}/>{match?<><MatchView value={match}/><ActionLink quiet to={'/workspace/gaps?job='+listing.id}>Plan for these skill gaps <ArrowRight size={15}/></ActionLink></>:<p className="muted">Compare the stated requirements with your confirmed profile.</p>}
-      </Surface>
     </>}</Wait>
   </div>
 }

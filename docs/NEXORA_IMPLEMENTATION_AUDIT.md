@@ -52,7 +52,7 @@ File references refer to the original checkpoint. Browser 1–4 refer to the fou
 | Greenhouse | ✅ COMPLETED | app/services/sources.py:198, both live feeds | Employer-published jobs |
 | Lever | ❌ NOT IMPLEMENTED | app/services/sources.py | No connector |
 | Ashby | ❌ NOT IMPLEMENTED | app/services/sources.py | No connector |
-| Other company career sources | ❌ NOT IMPLEMENTED | app/services/sources.py, docs/INTEGRATION_MAP.md | Additional Greenhouse boards configurable. No other provider implemented |
+| Other company career sources | ❌ NOT IMPLEMENTED | app/services/sources.py, docs/THIRD_PARTY_ATTRIBUTIONS.md | Additional Greenhouse boards configurable. No other provider implemented |
 | Title, company and description extraction | ✅ COMPLETED | app/services/sources.py:141, SQLite rows | Company comes from operator board label. All original rows have descriptions |
 | Original URL storage | ✅ COMPLETED | app/db/models.py:76, SQLite and feed comparison | All 673 stored URLs match publisher feed URLs |
 | Application URL storage | 🟡 PARTIALLY COMPLETED | app/db/models.py:76, pages/opportunities.tsx | One combined listing and apply URL. No separate application field |
@@ -162,7 +162,7 @@ File references refer to the original checkpoint. Browser 1–4 refer to the fou
 | API validation | ✅ COMPLETED | app/schemas.py, backend upload and auth tests | Typed bodies and bounded local resume upload |
 | Audit logs | 🟡 PARTIALLY COMPLETED | app/main.py:43, app/db/models.py:168 | Only selected actions. No read, denial or consent trail |
 | Reminder system | ✅ COMPLETED | app/services/reminders.py, app/main.py:463, browser 1 | In-app due reminders and read state. No external delivery |
-| External integrations | 🟡 PARTIALLY COMPLETED | docs/INTEGRATION_MAP.md, official feeds, app/security.py | Greenhouse and Casbin ran. Other repository references mostly adapted ideas |
+| External integrations | 🟡 PARTIALLY COMPLETED | docs/THIRD_PARTY_ATTRIBUTIONS.md, official feeds, app/security.py | Greenhouse and Casbin ran. Other repository references mostly adapted ideas |
 | Docling live model | ⚪ NOT VERIFIED | app/services/docling_worker.py | Optional model assets and execution unverified |
 | Optional external LLM success | ⚪ NOT VERIFIED | app/services/coaching.py:43, backend provider fixture | No usable provider credentials in the audit |
 | PostgreSQL runtime | ⚪ NOT VERIFIED | app/db/engine.py, README.md | Only SQLite exercised |
@@ -245,7 +245,7 @@ File references refer to the original checkpoint. Browser 1–4 refer to the fou
 
 - The prior progress document's reported 538 Cloudflare and 135 Figma rows, original test counts and student workflows are supported. The live browser test checks HTTPS and source links in the UI. It does not open the employer application page or validate 673 URLs.
 - The showcase renders synthetic snapshots. The claim that the showcase opens working screens holds for linked workflows. Any claim that all 11 preview panels themselves execute production actions, or use verified employer data, would be unsupported.
-- The architecture references seven repos. Greenhouse and PyCasbin run in the baseline, and OpenATS UI primitives were adapted. JobSpy vocabulary, Novu inbox patterns and DeepInterview workflow ideas are present. Live JobSpy scraping, a Novu service and DeepInterview voice integration are absent. The optional Docling path was unverified. [Integration map](INTEGRATION_MAP.md)
+- The architecture references seven repos. Greenhouse and PyCasbin run in the baseline, and OpenATS UI primitives were adapted. JobSpy vocabulary, Novu inbox patterns and DeepInterview workflow ideas are present. Live JobSpy scraping, a Novu service and DeepInterview voice integration are absent. The optional Docling path was unverified. [Current third-party attributions](THIRD_PARTY_ATTRIBUTIONS.md)
 - Baseline career recommendations, structured resume fields, matching, roadmap tasks, default resume coaching and interview feedback run in Python. Only optional coaching invokes an external LLM. Live successful inference was unverified.
 
 ### G. Data source audit

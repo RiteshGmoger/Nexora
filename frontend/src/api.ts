@@ -13,12 +13,13 @@ export type Job = {id:string; title:string; company:string; description:string; 
   location:string|null; workplace:string|null; url:string|null; apply_url?:string|null; country?:string|null; currency?:string|null; link_status?:string|null; link_checked_at?:string|null; first_seen?:string|null; demo:boolean; source:string; source_url:string|null; source_error:string|null;
   published:string|null; deadline:string|null; salary:string|null; verified_at:string|null; status:string;
   requirements:{required?:string[]; preferred?:string[]; years?:number[]; degrees?:string[]; experience_years?:number; qualifications?:string[]}}
-export type Evidence = {skill:string; requirement:string; state:string; detail:string}
-export type Match = {eligibility:string; compatibility:number|null; checks:{label:string;state:string;detail:string}[]; evidence:Evidence[]; reasons:string[]}
+export type Evidence = {skill:string; requirement:string; state:string; detail:string; resume_supported?:boolean}
+export type PracticePriority = {skill:string; requirement:string; reason:string; task:string}
+export type Match = {eligibility:string; compatibility:number|null; checks:{label:string;state:string;detail:string}[]; evidence:Evidence[]; reasons:string[]; practice?:PracticePriority[]}
 export type Resume = {id:string; filename:string; version:number; status:string; error:string|null; kind?:'resume'|'certificate'; created_at:string; extracted:Partial<Profile>&{certificate_lines?:string[]}}
 export type Career = {id:string; title:string; description:string; qualifications:string; skills:string[]; explore:string; reasons:string[]}
-export type Task = {id:string; title:string; week:number; detail:string; minutes:number; notes:string; done:boolean; resource:{title:string;url:string}}
-export type Roadmap = {id:string; role:string; weeks:number; minutes:number; style:string; days?:number|null; opportunity_id?:string|null; tasks:Task[]}
+export type Task = {id:string; title:string; week:number; detail:string; minutes:number; notes:string; done:boolean; resource:{title?:string;url?:string;prompt?:string}}
+export type Roadmap = {id:string; role:string; weeks:number; minutes:number; style:string; days?:number|null; opportunity_id?:string|null; job_title?:string|null; job_company?:string|null; tasks:Task[]}
 export type Application = {id:string; opportunity_id:string; job:Job; status:string; notes:string; checklist:string[];
   reminder_on:string|null; assessment_on:string|null; interview_on:string|null; applied_on?:string|null; links?:string[]|null; needs_attention:boolean; history:{id:string; stage:string; created_at:string}[]}
 export type Reminder = {id:string; opportunity_id:string; title:string; company:string; due_on:string; reasons:string[]; read:boolean; key:string}

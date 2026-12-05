@@ -6,7 +6,7 @@
 
 “Nexora helps college students find real jobs and prepare for a specific role. Students review a profile made from their resume, find jobs in plain English, and see which employer requirements they meet or still need to check. Once they pick a job, Nexora gives them a study plan and lets them practise an interview. They apply on the company website and track it here.”
 
-**What makes it useful.** Asha can go from an employer’s requirement to a task she can do today. If the job asks for SQL and she has listed it without an example, Nexora can suggest how to practise it and explain a genuine class project. Show that journey on screen.
+Asha can go from an employer’s requirement to a task she can do today. If a listing asks for SQL and she has confirmed SQL without an example, **Get ready for this job** shows one practice activity alongside the profile evidence. The saved plan still points to that listing. She can complete a task, reload, and see her progress. This is the shortest demonstration of what Nexora adds to a chat interface.
 
 ### Live demo in five minutes
 
@@ -18,11 +18,11 @@ Use a test student and a sample resume. Asha studies BTech Computer Science, gra
 | 2 | Type **Find jobs** in Chat. | Point to **checked → matched**, the filters, and the number shown on the first page. |
 | 3 | Type **I meant jobs, no internships**. Then try **Find software engineering jobs in Bengaluru**. | Show the change in filters. If a strict full-time filter removes jobs with a blank type, type **Any job type**. |
 | 4 | Click **View details** on a relevant job. Open **Can I apply?** | Show the employer source, a stated requirement, and one field the student still needs to check. |
-| 5 | Choose **Ask Nexora → Make a study plan**. Send **Make a 20-day study plan for this job, 25 minutes a day**. | Open the saved plan, complete a task, reload, and show that progress stayed. |
+| 5 | Choose **Make a study plan** directly below the match. Set 20 days and 25 minutes. In chat, **Make a 20-day study plan for this job, 25 minutes a day** also works. | Open the saved plan, complete a task, reload, and show that progress stayed. |
 | 6 | Return to the job, choose **Start mock interview**, and answer one question. | Show feedback. If time is short, leave the interview for Q&A. |
 | 7 | Choose **Save job → Saved**. | Show the original employer link, the application tracker, and where to set a reminder. |
 
-If the provider is slow, use **Find jobs → View details → Make a study plan**. This path uses the same job and profile and works without AI. The labelled **Showcase** is also available.
+For a demo that works during a provider outage, use **Find jobs → View details → Make a study plan**. This path uses the same job and profile and works without AI. The labelled **Showcase** is also available.
 
 ### What students can try
 
@@ -56,6 +56,17 @@ These are example prompts. Counts, recommendations and availability depend on th
 | Chat | “Remind me to follow up on 15 December 2026.” | Saves a future date for the current job. Choose a future date on demo day. Due reminders appear in the bell. |
 | Chat | **New chat → History** | Starts a separate conversation or returns to an earlier one. Close and reopen Jobs without losing the current results. |
 
+### What to show when a judge challenges a claim
+
+| Judge concern | Show this on screen | What we can establish |
+|---|---|---|
+| This is a general chatbot | Open a real job, check its requirements, make a plan and reload it. | The job, profile checks, tasks and completion stay connected independently of the provider. |
+| The AI might invent jobs | Open the employer feed and the listing's original URL. Open **What I checked**. | Job cards and links come from stored publisher data. |
+| A high score could mislead students | Show the number of required and preferred skills behind the score and an eligibility field that needs verification. | The score covers parsed skills. The company decides hiring and eligibility. |
+| A student can claim any skill | Show the resume label, a student example and a short scored question. | Each label has a limited meaning. One answer can change a practice suggestion. |
+| Student information is sensitive | Show where a student confirms a draft, exports their data or removes their AI connection. | Resume files and student records are owner-scoped in Nexora. Connected AI receives the context needed for the selected task. |
+| The connection might fail on stage | Create a plan from a job page, open a local assessment, then use the labelled showcase if a predictable listing helps. | The core job-to-plan flow runs in Python and can use stored data during an outage. |
+
 ### Main files to show judges
 
 Start with the first three. Open the others when the judge asks about that feature.
@@ -70,6 +81,10 @@ Start with the first three. Open the others when the judge asks about that featu
 | [main.py](../app/main.py) | Saves study plans and tasks. Also serves job details, resumes and the tracker. |
 | [deepseek.py](../app/services/deepseek.py) | Connects to the AI provider and keeps the API key on the server. |
 | [models.py](../app/db/models.py) | Defines the student, profile, chat, job, plan and application records. |
+| [preparation.tsx](../frontend/src/pages/preparation.tsx) | Opens the job-linked plan, sets study time, records progress and links back to the job. |
+| [practice.py](../app/services/practice.py) | Holds short answer-key checks and the AI mock interview turn logic. |
+| [resumes.py](../app/services/resumes.py) | Reads document text and prepares an editable profile draft. |
+| [test_chat.py](../tests/test_chat.py) and [browser.mjs](../frontend/tests/browser.mjs) | Exercise search corrections, the private chat, and the student workflow in Chromium. |
 
 **Fast judge answers**
 
@@ -79,7 +94,7 @@ Start with the first three. Open the others when the judge asks about that featu
 - **What if the API fails?** Browse the catalogue and create a study plan directly from a job. Basic broad search and explicit plan prompts also work in chat without an AI key. AI resume review and mock feedback require a provider.
 - **What is the biggest limitation?** Coverage comes from supported public job feeds. Some listings leave out pay, job type, eligibility or deadlines. Students still use the employer’s website to apply.
 
-[System diagram](#c-how-the-application-works) · [35 judge questions](#l-questions-judges-may-ask) · [Test results](TEST_PLAN.md) · [Hackathon slides](NEXORA_HACKATHON.pptx)
+[System diagram](#c-how-the-application-works) · [48 judge questions](#l-questions-judges-may-ask) · [Test results](TEST_PLAN.md) · [Hackathon slides](NEXORA_HACKATHON.pptx)
 
 ## A. What is NEXORA?
 
@@ -116,40 +131,82 @@ You can attach and review documents, browse jobs, run local exercises and open s
 
 ```mermaid
 flowchart LR
-    Student --> Web["React website · chat, profile and job results"]
-    Web --> API["FastAPI · authentication and validation"]
-    API --> Chat["Chat · interprets a request and chooses an allowed action"]
-    Chat --> AI["DeepSeek or AgentRouter · text and structured replies"]
-    API --> Resume["Resume reader · Poppler, DOCX XML, optional Docling"]
-    Chat --> Search["Search · filters, deduplication and ranking"]
-    Feed["Public employer boards · Greenhouse, Lever, Ashby"] --> Search
-    Search --> Match["Matching · eligibility and skill evidence"]
-    Match --> Plan["Study plans and assessment follow-ups"]
-    Chat --> Interview["Interview practice · AI and source links"]
-    Chat --> Tracker["Applications · confirmed stage changes"]
-    Tracker --> Reminders["In-app reminders"]
-    API --> DB[("SQLAlchemy and SQLite")]
-    Search --> DB
-    Resume --> DB
+    Student["Student"] --> UI["React / Vite"]
+    UI -->|"Session cookie with API requests"| API["FastAPI · Pydantic · ownership checks"]
+    API -->|"NDJSON events"| UI
+    API --> Chat["Chat router · validated action"]
+    Chat -->|"Bounded text and facts"| AI["DeepSeek / AgentRouter"]
+    AI -->|"Action JSON or wording"| Chat
+    API --> Files["PDF / DOCX reader"]
+    Chat --> Files
+    API --> Search["Search and manual refresh"]
+    Chat --> Search
+    Boards["Configured employer APIs"] --> Search
+    Search --> Match["Python eligibility and skill evidence"]
+    API --> Match
+    Match --> Plan["Study plan and local skill checks"]
+    Chat --> Plan
+    Chat --> Interview["Mock interview and public interview sources"]
+    Chat --> Tracker["Saved jobs and application tracker"]
+    API --> Tracker
+    Tracker --> Reminders["In-app reminder view"]
+    Search --> DB[("SQLite via SQLAlchemy")]
+    API --> DB
+    Files --> DB
+    Match --> DB
     Plan --> DB
-    Tracker --> DB
     Interview --> DB
+    Tracker --> DB
+    Chat --> Keys["Encrypted provider key files"]
 ```
 
-A laptop keeps chat on the left and jobs on the right. **Close jobs** restores a wide chat. **Show jobs** opens the same results again. On a phone, choose **Chat** or **Jobs**. The job list loads further results as you scroll in that panel, while the chat box stays available. Backend progress events are sent when work begins and replies stream as text arrives.
+React serves the workspace. Its API wrapper sends the session cookie and reads normal JSON or chat events, depending on the endpoint. Vite proxies `/api` to FastAPI during local development. On a laptop, chat and results scroll independently. **Close jobs** restores a wide chat. On a phone, **Chat** and **Jobs** switch the visible panel.
 
 ## D. Complete data flow
 
-1. **Register.** Nexora validates the email and password, hashes the password with scrypt, creates a private profile and sends an HttpOnly session cookie.
-2. **Upload.** The server checks type and file size, stores an owned copy, and uses a per-student SHA-256 hash to detect repeat files.
-3. **Read and confirm.** Poppler extracts readable PDF text. Certificates can also be attached from chat and kept with a student-confirmed title. The DOCX parser reads document XML. Optional DeepSeek extraction creates a second structured draft. A student checks, edits and explicitly confirms it before Nexora changes the saved profile.
-4. **Request a search.** Chat sends relevant profile fields, recent conversation, selected job and current filters to the selected AI provider. The server validates the proposed action.
-5. **Fetch and filter.** Nexora refreshes stale public feeds, filters stored opportunities and reports source failures. An unavailable board retains prior records.
-6. **Save a job.** The application tracker links a student and a listing. Saving the same job reuses the record.
-7. **Check the match.** Python compares explicit requirements against the profile. Unknown information stays unknown. The AI can explain the results.
-8. **Build a plan.** Explicit chat requests can read the number of days and minutes directly. Python saves the plan and preserves completed tasks and notes when the schedule changes. Students can update task progress and notes.
-9. **Track the application.** The student submits on the employer’s site. Editing the tracker or approving a chat proposal updates only Nexora’s record.
-10. **Create a reminder.** A date is stored against the tracker record. The inbox shows a reminder when due in IST. Read status persists.
+| Student action | Main API and implementation | What changes |
+|---|---|---|
+| Register and sign in | `POST /api/auth/register` or `/api/auth/login` in `main.py` | The server hashes the password with scrypt, creates a profile on registration, and sets an HttpOnly session cookie. SQLite stores the token digest and expiry. |
+| Upload a document | `POST /api/resumes` in `main.py`, `resumes.py` | File size, extension and readable format are checked. An account-scoped hash reuses an identical upload. Poppler or DOCX XML provides text for an editable local draft. |
+| Review or confirm | `POST /api/resumes/{id}/ai-draft` in `chat_routes.py`, then `/api/resumes/{id}/confirm` in `main.py` | If selected, the configured provider returns a typed draft from document text. The student can edit it. Confirming updates the profile, marks the resume confirmed, and records an audit event. Before confirmation, existing profile fields remain available. |
+| Ask to find jobs | `POST /api/chat` in `chat_routes.py` and `services/chat.py` | The message is routed to an allowed action. Simple prompts are recognised in Python. For other prompts, the model receives relevant profile details, bounded history, active filters and selected job context. |
+| Contact job sources | `sources.refresh` from chat or `POST /api/sources/refresh` | The server checks stale feeds with bounded parallel requests. Source+ID and normalised URLs identify repeats. On a failed fetch the previous catalogue remains available. A successful snapshot can mark absent postings removed. |
+| Filter and open jobs | `chat.catalogue`, `GET /api/chat/jobs`, `GET /api/jobs` | Search checks the available catalogue before choosing the first page. The thread stores ordered job IDs and the filters. Each page includes source details and fit computed for that student's profile. |
+| Check my match | `POST /api/jobs/{id}/match` and `career.assess` | The server checks listed rules and separately weights the parsed skills. The full job page saves a match snapshot. Both job views derive practice priorities from the same evidence. |
+| Create or adjust a plan | `POST /api/roadmaps`, `PUT /api/roadmaps/{id}`, or a plan action in chat | A selected listing ID, role, duration and daily minutes are saved with weekly tasks. Matching task keys preserve progress, notes and skill-check tips. Completed or annotated tasks are retained even if the new plan changes focus. |
+| Practise a skill | `POST /api/chat` with a prompt such as **Check my SQL** | Python asks a curated question and checks the answer. A correct reply adds that limited evidence to the profile. Matching unfinished tasks receive a follow-up tip. |
+| Save or track a job | `PUT /api/applications/{job_id}`, or a confirmed chat proposal | One account-owned row per job records dates, notes, links and stage changes. The company’s application page opens separately. |
+| Set or read a reminder | Tracker update, `GET /api/notifications`, `PUT /api/notifications/{id}/read` | An assessment, interview, application deadline or follow-up date can produce a due reminder in IST. The acknowledgment persists for the current reminder. |
+
+### Follow one request through the code
+
+```mermaid
+sequenceDiagram
+    actor S as Student
+    participant UI as Chat screen
+    participant API as FastAPI chat route
+    participant AI as Configured AI
+    participant Job as Search and matching
+    participant DB as SQLite
+
+    S->>UI: Find Python internships in Bengaluru
+    UI->>API: POST /api/chat with session and thread
+    API->>DB: Load owned thread and confirmed profile
+    API->>AI: Ask for structured search intent
+    AI-->>API: Proposed role, skills, location and type
+    API->>Job: Validate filters against the request
+    Job->>DB: Read catalogue after any stale feed refresh
+    Job-->>API: Ordered IDs, checked count and match facts
+    API->>DB: Save results with thread revision check
+    API-->>UI: Progress, result count and first page
+    S->>UI: Open a job, check fit, make a study plan
+    UI->>API: POST /api/roadmaps with listing ID and time
+    API->>Job: Turn parsed skill gaps into study tasks
+    API->>DB: Save the plan and tasks
+    API-->>UI: Job-linked plan with editable progress
+```
+
+Each chat stream sends actual work labels followed by reply text and a final event. The final chat write checks the thread revision, so an older response cannot overwrite a more recent one. If the request fails, the UI keeps the previous conversation and restores the draft. The Claude Code provider returns its text as one completed chunk. The HTTP streaming routes deliver fragments as the provider sends them.
 
 ## E. Technology used
 
@@ -166,7 +223,7 @@ A laptop keeps chat on the left and jobs on the right. **Close jobs** restores a
 | Cryptography and Fernet | Encrypt model keys on the server |
 | Poppler, Python XML and optional Docling | Read PDF and DOCX text before extracting fields |
 | DeepSeek V4 Flash | Understand chat, help personalise guidance, review resumes and run mock interviews |
-| AgentRouter | OpenAI-compatible access to DeepSeek through the student’s AgentRouter account |
+| AgentRouter and Claude Agent SDK | Connect through the account’s allowed mode. Options are Claude Code (Roamies), Anthropic Messages and OpenAI compatible. The SDK helper sends text with tools disabled. |
 | Reddit Data API and GitHub API | Optional public candidate reports and public repository lookup |
 | pytest and Chromium with Playwright | Backend and browser regression tests |
 
@@ -178,24 +235,45 @@ A laptop keeps chat on the left and jobs on the right. **Close jobs** restores a
 | `resumes` | Owned files, versions, extraction drafts and confirmation state. |
 | `sources`, `opportunities` | One source has many listings. Each listing stores the employer’s external ID and URLs, metadata, feed timing and independent link-check result. |
 | `assessments` | A saved student–job match. Short chat skill checks are recorded in the audit log and profile. |
-| `roadmaps`, `tasks` | A study plan belongs to a student and can reference a listing. Tasks store topic, week, resource, practice time, notes and completion. |
+| `roadmaps`, `tasks` | A study plan belongs to a student and stores an optional listing ID. Tasks store a stable key, week, instructions, an optional resource, practice time, notes and completion. |
 | `applications`, `application_events` | A private tracker record per student and job. Events capture stage changes. Dates and links are on the tracker record. |
 | `interviews` | Private questions, answers and feedback. |
 | `chat_threads` | Independent chats with an owner, title, transcript, selected job, filters, result IDs and pending changes. Migration 0006 copied the existing chat state into this table. |
 | `audit` | Selected profile, match, plan, assessment and application events. |
 | `alembic_version` | Current database schema revision. |
 
+```mermaid
+erDiagram
+    users ||--|| profiles : owns
+    users ||--o{ sessions : signs_in
+    users ||--o{ resumes : uploads
+    users ||--o{ chat_threads : owns
+    users ||--o{ assessments : compares
+    users ||--o{ roadmaps : owns
+    users ||--o{ interviews : practises
+    users ||--o{ audit : records
+    users ||--o{ applications : tracks
+    sources ||--o{ opportunities : publishes
+    opportunities ||--o{ assessments : evaluated_in
+    opportunities ||--o{ applications : tracked_in
+    opportunities o|..o{ roadmaps : links_to_by_id
+    roadmaps ||--o{ tasks : contains
+    applications ||--o{ application_events : records
+```
+
+The line from opportunities to roadmaps represents an optional application-level link. Other relationships shown are database foreign keys. The student ID comes from the authenticated session. Collection routes filter by that ID. Record routes check ownership through PyCasbin or the owned parent. Demo users have separate writable copies of synthetic activity. Public employer listing rows are shared across student workspaces.
+
 Provider keys are encrypted separately from the database in a private directory. Store the encryption key and encrypted files together only in a protected backup. The database can contain private resumes and chat text.
 
 ## G. AI and application tools
 
-The model helps with natural English, career guidance, explanation, resume extraction and interview interaction. The model proposes a structured action. Pydantic rejects invalid actions and Python runs only operations implemented by Nexora. The model gets no arbitrary shell, database or web access.
+The model helps with natural English, career guidance, explanation, resume extraction and interview interaction. The model proposes a structured action. Pydantic rejects invalid actions and Python runs only operations implemented by Nexora. The router only invokes listed application actions. The Claude Code helper sets empty tool and MCP lists and uses a temporary working directory.
 
 Python owns dates, permission checks, matching weights, filters, URL rules, progress state and writes. Appending a proposed stage change does not submit an application. An explicit confirmation tied to the current proposal is required to update the tracker.
 
-Nexora sends bounded recent context and relevant profile fields. Email and account passwords are not included in ordinary chat context. When AI is connected, setup explains that it sends uploaded resume text to the provider for review. In chat, students choose **Read with AI** for that step. Resume coaching can also use confirmed profile fields if the student opts in. **What I checked** contains actual sources and checks. It does not display private model reasoning.
+Nexora sends bounded recent context and relevant profile fields. Account passwords and the registered email are excluded from the ordinary chat profile payload. Student-entered text and uploaded resumes can still contain contact details. When AI is connected, setup explains that it sends uploaded resume text to the provider for review. In chat, students choose **Read with AI** for that step. Resume coaching can also use confirmed profile fields if the student opts in. **What I checked** contains actual sources and checks. It does not display private model reasoning.
 
-If a provider is unavailable, the app preserves prior chat, shows the failure and allows retry or reconnection. A search already finished by Python can still show results when only the written response fails. Local student tools remain usable. Resetting or changing a provider does not delete the conversation.
+If a provider is unavailable, the app preserves prior chat, shows the failure and allows retry or reconnection. Catalogue counts and search summaries come from Python. The app can show them as soon as the search finishes. Local student tools remain usable. Resetting or changing a provider does not delete the conversation.
 
 Current connection documentation [DeepSeek](https://api-docs.deepseek.com/quick_start/pricing/) · [AgentRouter](https://agentrouter.org/docs/pi.html)
 
@@ -205,11 +283,11 @@ Current connection documentation [DeepSeek](https://api-docs.deepseek.com/quick_
 - **Lever** — Spotify, Zoox and Palantir.
 - **Ashby** — Notion. Board availability can vary by network and over time.
 
-These defaults are configurable in `.env`. Only publicly published boards are used. All 11 boards returned results in the live integration run. A live refresh on 5 December 2026 IST pulled 2,811 public job records on a disposable database and the live catalogue. A separate read-only check of the original 673 imports matched 536 of 538 Cloudflare IDs and URLs, and all 135 Figma IDs and URLs. Two original Cloudflare IDs were absent from the feed. Jobs may later be added or removed by their publishers.
+These defaults are configurable in `.env`. Only publicly published boards are used. All 11 boards returned results in the live integration run. An earlier refresh on 5 December 2026 IST pulled 2,811 public job records. The later local read-only check found 2,812 public rows marked active and 15 marked removed. Those stored states change on refresh. See the test log for the subsequent live board fetch. A separate read-only check of the original 673 imports matched 536 of 538 Cloudflare IDs and URLs, and all 135 Figma IDs and URLs. Two original Cloudflare IDs were absent from the feed. Jobs may later be added or removed by their publishers.
 
 The app stores the job URL and the separately supplied application URL. It keeps the source and external ID, normalises tracking parameters for duplicate detection, and hides jobs absent from a successful feed refresh. A passed employer deadline can also close a listing. A blocked page, timeout or failed board fetch preserves the record. A feed timestamp and an application-page check are shown separately. The link checker is limited to known public job hosts.
 
-A broad chat search checks the available catalogue across configured boards. Chat shows 12 results per page and Find jobs shows 30. The checked count shows the number examined. The matched count shows the records that survived the filters. Country selection uses source country fields and recognised place names. It does not search every country or employer and does not assume that a remote job accepts applicants from India. Missing deadlines, pay, eligibility and location data stay unknown.
+A broad chat search checks the available catalogue across configured boards. Chat shows 12 results per page and Find jobs shows 30. The checked count shows the number examined. The matched count shows the records that survived the filters. Country selection uses source country fields and recognised place names. Coverage is limited to configured boards. International remote eligibility needs its own check. Missing deadlines, pay, eligibility and location data stay unknown.
 
 **Original imports** — The historical [implementation audit](NEXORA_IMPLEMENTATION_AUDIT.md) recorded 673 exact publisher URL matches, 431 confirmed application pages and 242 unverified pages at its earlier check. The new checks on 5 December 2026 IST used the original 673 records. Nexora recorded the second application-page check in the live database. The first read-only run confirmed 184 pages. The recorded run confirmed 179.
 
@@ -226,10 +304,10 @@ Public contracts [Greenhouse](https://developers.greenhouse.io/job-board.html) �
 ## I. Algorithms with examples
 
 - **Eligibility.** Compare explicitly stated graduation year, degree, branch and experience. A 2027 student meets a requirement that explicitly accepts 2027. If graduation year is absent from the profile, Nexora says it needs checking. Free-text work authorisation or location restrictions remain for the student to verify.
-- **Skill match.** A required skill has weight two and a preferred skill has weight one. A supplied example or passed short assessment receives the full weight, a student-reported skill receives half, and a skill missing from the profile receives zero. The score is the supported share of listed weights. Suppose a job requires Python and Git. A Python project example and no Git entry give 2 out of 4, or 50%. It is a guide to coverage, not a hiring prediction.
+- **Skill match.** A required skill has weight two and a preferred skill has weight one. A student-supplied example or passed short assessment receives the full weight, a student-reported skill receives half, and a skill missing from the profile receives zero. The score is the supported share of listed weights. Suppose a job requires Python and Git. A Python project example and no Git entry give 2 out of 4, or 50%. The result measures coverage of parsed skills.
 - **Skill gaps.** A missing Git entry means the profile has no Git evidence. A stated Git skill with no example can be improved by linking a real project. A correct short assessment demonstrates that question only. Advanced mastery requires broader evidence.
 - **Career ranking.** Shared interest tags receive three points and listed profile skills one point each. Maths, programming and Python can rank quantitative development above options with fewer overlaps. The AI explains what each role involves.
-- **Plan generation.** For a 30-day request, Nexora stores 30 days and groups the tasks into five weeks. Required gaps come first. A SQL gap may lead to a practice query, a project using a database, and a short SQL check. Assessment results update related unfinished tasks.
+- **Plan generation.** For a 30-day request, Nexora stores 30 days and groups the tasks into five weeks. Required gaps come first. A SQL gap may lead to a practice query, a project using a database, and a short SQL check. Passing a supported question adds limited evidence. Feedback updates matching unfinished tasks and survives a schedule edit. For a job with no parsed skills, the plan labels its career suggestions as general practice. A topic without a curated resource is shown without a link.
 - **Filters.** “Internships in Bengaluru with C++” combines type, location and skill. A ₹20,000 monthly minimum keeps only explicitly comparable INR ranges. When enough information is absent, the assistant asks one relevant question or explains why no stored job matched.
 
 ## J. Run and restart on Ubuntu
@@ -252,7 +330,7 @@ NEXORA_UI_PORT=5175 NEXORA_API_PORT=8089 NEXORA_PUBLIC_ORIGIN=http://localhost:5
 
 Open `http://127.0.0.1:5175` with that command. In an HTTPS deployment set the exact origin and use secure cookies.
 
-**Connect the AI.** Sign in. Choose **DeepSeek** for a direct key or **AgentRouter** for an AgentRouter key. Use **Claude Code (Roamies)** with the model listed in your account when your key is configured for that route. Paste it into the app and select **Connect**. It tests the reply and shows **AI Connected** only on success. Change or remove it using the settings icon. AgentRouter supports three documented routes. **Claude Code (Roamies)** uses the Claude Agent SDK with `https://agentrouter.org`. **Anthropic Messages** uses `/v1/messages`. **OpenAI compatible** uses `/v1/chat/completions`. The Roamies option defaults to V4.1 Flash. Other routes default to V4 Flash. `./start` installs the SDK. No demo key is required. The provider can restrict which routes and models a token can use. Use the official provider access settings when a request is refused.
+**Connect the AI.** Sign in. Choose **DeepSeek** for a direct key or **AgentRouter** for an AgentRouter key. Use **Claude Code (Roamies)** with the model listed in your account when your key is configured for that route. Paste it into the app and select **Connect**. It tests the reply and shows **AI Connected** only on success. Change or remove it using the settings icon. AgentRouter supports three documented routes. **Claude Code (Roamies)** uses the Claude Agent SDK with `https://agentrouter.org`. **Anthropic Messages** uses `/v1/messages`. **OpenAI compatible** uses `/v1/chat/completions`. The Roamies option defaults to V4.1 Flash. Other routes default to V4 Flash. `./start` installs the SDK. Local tools and the showcase work without a provider key. The provider can restrict which routes and models a token can use. Use the official provider access settings when a request is refused.
 
 **Back up the database.** From the project root, make an SQLite online backup with private permissions:
 
@@ -334,9 +412,22 @@ Use a separate filename for each backup. For production or custom database paths
 | 30 | What goes to the AI provider? | Relevant chat context and profile details. Resume text goes only when the review action is chosen. |
 | 31 | What if the model fails? | Nexora reports the error and preserves chat. Local student tools still work. |
 | 32 | How do you prevent invented facts? | Strict filters and backend validation handle decisions. The model receives source facts and links are attached by the app. |
-| 33 | What did you verify live? | Eleven employer feeds, individual application URLs and a real chat search using AgentRouter through Claude Code. The search returned three Bengaluru internships. Live AI also saved a 30-day plan and returned mock interview feedback. |
+| 33 | What did you verify live? | Eleven employer feeds, individual application URLs and a real chat search using AgentRouter through Claude Code. Historical checks include a natural-language search, resume review and mock feedback through the saved AgentRouter route. The browser suite uses an AI fixture. The run log gives the exact scope and date. |
 | 34 | What is the main difference? | One workflow connects a confirmed student profile and a real listing to a specific preparation plan. |
 | 35 | What would you improve first? | Broader verified India coverage, stronger evidence checks and safer handling when providers are unavailable. |
+| 36 | Why would a student use this if they already have ChatGPT? | Show a real listing and select **Check my match**. The result uses a saved profile and published job facts. The same listing drives practice and a saved plan, so progress and the employer source remain connected after reload. |
+| 37 | Does the chatbot inspect every matching job? | Python searches the current catalogue. It sends totals and pages to the UI. The model gets bounded context and facts about selected jobs, so it never needs the whole database in its prompt. |
+| 38 | Why did I only see a few cards? | The first page contains up to 12 jobs. Scroll the results panel or use **Show more jobs**. The total and filters are visible even when only part of the list is on screen. |
+| 39 | Why did “full-time” find so few? | The filter requires a recognised full-time label. Many boards leave that field empty. **Any job type** includes those entries and leaves their type marked unknown. |
+| 40 | Why do the 673 imported jobs have fewer confirmed application links? | Feed presence and application-page access measure different things. The recorded recheck found 671 exact original feed matches and 179 confirmed application pages. Many server requests were blocked. See Section H for counts and dates. |
+| 41 | What if the listing gives no clear requirements? | Eligibility can stay **Needs verification** and the skill score can stay blank. A plan can still offer general role practice and says where that advice came from. |
+| 42 | What is your privacy boundary? | The session identifies the student. Private routes check that owner. Public job queries read job records. Resume files and chat transcripts stay private within Nexora, with document text sent to the connected provider during AI review. |
+| 43 | Could a job description tell the AI to run something unsafe? | Posting and resume text enter the prompt as untrusted data. The model proposes a fixed action and the backend validates inputs and access. The text-only provider helper exposes no tools. Model wording can still be wrong. |
+| 44 | How do you handle concurrent chat requests? | A thread has a revision number. A response can save only against the revision it started with. If another turn changed the thread, the old write is rejected and the UI can reload it. |
+| 45 | How did you test without changing student data? | Backend fixtures use temporary databases. Browser checks use a private copy of the catalogue and test accounts. Production data checks use read-only queries. |
+| 46 | How do you measure whether this helps? | Today we can verify outcomes such as completing a plan task and finding supported evidence. We still need a student study to measure time saved, plan completion or placement outcomes. |
+| 47 | How would this handle many more listings? | The current search checks the catalogue in Python and pages the results. At higher volume, move filterable fields into indexed queries, add a search index where needed, and measure latency before increasing board coverage. |
+| 48 | What is the strongest live demonstration? | Choose a job with a parsed requirement, show one gap, create a plan, complete a task and reload. Return to the listing and show the original employer link. |
 
 ## M. Limitations
 
@@ -394,45 +485,6 @@ Applications are manually submitted on company websites. Reminders appear inside
 
 Remove complexity that does not improve the challenge. The seven reference clones are unnecessary to run Nexora. Maintain the local interview exercise while it serves as a fallback. Consider retiring the separate marketing overview if user testing shows it causes confusion.
 
-## Files changed in this release
+## Verification and references
 
-The code checkpoint is `checkpoint/pre-chat-history`. The local databases were backed up before the schema upgrade and the listing refresh.
-
-- `README.md`
-- `app/chat_routes.py`
-- `app/db/models.py`
-- `app/db/seed_demo.py`
-- `app/main.py`
-- `app/schemas.py`
-- `app/services/career.py`
-- `app/services/chat.py`
-- `app/services/coaching.py`
-- `app/services/practice.py`
-- `app/services/public_research.py`
-- `app/services/sources.py`
-- `docs/DATA_MODEL.md`
-- `docs/DeepInterview-LICENSE.txt`
-- `docs/DeepInterview-NOTICE.txt`
-- `docs/NEXORA_HACKATHON.pptx`
-- `docs/NEXORA_MASTER_GUIDE.md`
-- `docs/SECURITY.md`
-- `docs/TEST_PLAN.md`
-- `docs/THIRD_PARTY_ATTRIBUTIONS.md`
-- `frontend/src/api.ts`
-- `frontend/src/chat.css`
-- `frontend/src/components/chat-document.tsx`
-- `frontend/src/components/chat.tsx`
-- `frontend/src/components/shared.tsx`
-- `frontend/src/components/student-setup.tsx`
-- `frontend/src/components/ui/dropdown-menu.tsx`
-- `frontend/src/components/workspace.tsx`
-- `frontend/src/pages/activity.tsx`
-- `frontend/src/pages/opportunities.tsx`
-- `frontend/src/pages/preparation.tsx`
-- `frontend/src/pages/profile.tsx`
-- `frontend/tests/browser.mjs`
-- `migrations/versions/0006_chat_threads.py`
-- `tests/chat_browser_fixture.py`
-- `tests/test_chat.py`
-- `tests/test_sources.py`
-- `tests/test_workspace.py`
+[Current test results and commands](TEST_PLAN.md) · [Data model field reference](DATA_MODEL.md) · [Synthetic database examples](DATABASE_EXAMPLES.md) · [Privacy and security](SECURITY.md) · [Third-party sources and licences](THIRD_PARTY_ATTRIBUTIONS.md) · [Historical implementation audit](NEXORA_IMPLEMENTATION_AUDIT.md)

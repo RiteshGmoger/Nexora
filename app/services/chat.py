@@ -145,8 +145,9 @@ def search_filters(message, decision, previous, *, context="", fresh=False):
         if place:
             proposed["location"] = place.title() if place not in {"usa","uk"} else place.upper()
     if correction:
-        for field in ("employment", "years", "minimum_monthly_inr", "no_experience", "prefer_paid"):
-            filters.pop(field, None)
+        if filters.get("employment") == "Internship":
+            for field in ("employment", "years", "minimum_monthly_inr", "no_experience", "prefer_paid"):
+                filters.pop(field, None)
         filters["exclude_internships"] = True
 
     requested_type = next((kind for kind, pattern in TYPE_REQUESTS.items() if re.search(pattern, requested, re.I)), None)

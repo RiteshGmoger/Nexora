@@ -195,8 +195,12 @@ def create_app(settings=None):
                 "needs_attention": reminders.due_reminder(item, row) is not None}
 
     def plan_dict(db, plan):
-        tasks = db.scalars(select(Task).where(Task.roadmap_id == plan.id).order_by(Task.week, Task.task_key))
-        return {**record(plan, "user_id"), "tasks": [record(task, "roadmap_id") for task in tasks]}
+        tasks = db.scalars(select(Task).where(Task.roadmap_id == plan.id))
+        order = {"study": 0, "checkpoint": 1, "project": 2, "interview": 3}
+        tasks = sorted(tasks, key=lambda task: (task.week, order.get(task.task_key.split(":", 1)[0], 4), task.task_key))
+        job = db.get(Opportunity, plan.opportunity_id) if plan.opportunity_id else None
+        return {**record(plan, "user_id"), "job_title": job.title if job else None,
+                "job_company": job.company if job else None, "tasks": [record(task, "roadmap_id") for task in tasks]}
 
     @api.get("/api/health")
     def health():
@@ -407,7 +411,7 @@ def create_app(settings=None):
         if opportunity_id:
             requirements = visible_job(db, opportunity_id, user)[0].requirements
         result = career.assess(profile_of(db, user).data, requirements)
-        return {"title": title, **result, "practice": [dict(skill=item["skill"], task=career.EXERCISES.get(item["skill"], "Build a small example and document how you tested it.")) for item in result["evidence"] if item["state"] != "Demonstrated"]}
+        return {"title": title, **result, "practice": career.practice_priorities(result["evidence"])}
 
     @api.get("/api/jobs")
     def jobs(q: str = "", employment: str = "", workplace: str = "", category: str = "",
@@ -517,7 +521,7 @@ def create_app(settings=None):
             db.commit()
         except IntegrityError:
             db.rollback()
-        return result
+        return {**result, "practice": career.practice_priorities(result["evidence"])}
 
     @api.get("/api/roadmaps")
     def plans(db: Session = Db, user: User = Student):
@@ -544,8 +548,10 @@ def create_app(settings=None):
             key = item["task_key"]
             row = existing.pop(key, None)
             if row:
+                _, follow_up, tip = row.detail.partition("\nAssessment follow-up:")
                 for name, val in item.items():
                     setattr(row, name, val)
+                row.detail += follow_up + tip
             else:
                 db.add(Task(roadmap_id=plan.id, **item))
         for row in existing.values():

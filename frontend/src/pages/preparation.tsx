@@ -6,6 +6,7 @@ import { ActionLink, Busy, Empty, EvidenceRows, Feedback, PageTitle, SectionTitl
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { useAccount } from '@/components/workspace'
 
 const options = [['programming','Programming'],['building','Building products'],['math','Mathematics'],['data','Working with data'],['research','Research'],['systems','Operating systems'],['finance','Finance'],['logic','Logic problems'],['security','Defensive security']]
 export const roles = Object.entries({'software':'Software engineering','backend':'Backend development','quant-dev':'Quantitative development','quant-research':'Quantitative research','data':'Data science','ml':'AI and machine learning','security':'Cybersecurity','cloud':'Cloud engineering','fintech':'Financial technology','research':'Research and development'})
@@ -54,11 +55,14 @@ export function GapPage() {
 }
 
 function TaskRow({task,onChange}:{task:Task;onChange:(task:Task)=>void}) {
+  const {chatPath}=useAccount()
   const [notes,setNotes]=useState(task.notes)
   const action=useAction()
   const update=(values:Partial<Task>)=>void action.run(async()=>{onChange(await send<Task>('/tasks/'+task.id,'PATCH',values))},'Progress saved.')
   return <div className={'task '+(task.done?'task-done':'')}><label className="task-label"><input type="checkbox" checked={task.done} disabled={action.busy} onChange={()=>update({done:!task.done})}/><span><strong>{task.title}</strong><small>{task.minutes} min</small></span></label><p>{task.detail}</p>
-    <div className="task-actions">{task.resource.url.startsWith('/')?<Link to={task.resource.url}>{task.resource.title}<ArrowRight size={14}/></Link>:<a href={task.resource.url} target="_blank" rel="noreferrer">{task.resource.title}<ArrowUpRight size={14}/></a>}
+    <div className="task-actions">{task.resource.url&&(task.resource.url.startsWith('/')
+      ? <Link to={task.resource.prompt?chatPath:task.resource.url} state={task.resource.prompt?{draft:task.resource.prompt}:undefined}>{task.resource.title}<ArrowRight size={14}/></Link>
+      : <a href={task.resource.url} target="_blank" rel="noreferrer">{task.resource.title}<ArrowUpRight size={14}/></a>)}
       <details className="task-notes"><summary>Notes <ChevronDown size={13}/></summary><label>Task notes<textarea value={notes} maxLength={2500} rows={3} onChange={event=>setNotes(event.target.value)}/></label><Button variant="outline" disabled={action.busy||notes===task.notes} onClick={()=>update({notes})}>Save notes</Button></details>
     </div><Feedback error={action.error} message={action.message}/></div>
 }
@@ -121,8 +125,10 @@ export function RoadmapPage() {
           setCreated(null);resetForm();setNewPlan(false);setEdit(false)
           navigate('/workspace/roadmap?plan='+event.target.value)
         }}>
-          {plans.data.map(plan=><option key={plan.id} value={plan.id}>{roles.find(([id])=>id===plan.role)?.[1]||plan.role} · {plan.days??plan.weeks*7} days · {plan.tasks.filter(task=>task.done).length}/{plan.tasks.length} done</option>)}
-        </select></label>}<div><h2>{roles.find(([key])=>key===current.role)?.[1]}</h2><p>{current.days?current.days+" days":current.weeks+" weeks"} · {current.minutes} min per weekday · {done} / {current.tasks.length} tasks complete</p></div><progress value={done} max={current.tasks.length} aria-label="Roadmap completion"/></Surface>
+          {plans.data.map(plan=><option key={plan.id} value={plan.id}>{plan.job_title||roles.find(([id])=>id===plan.role)?.[1]||plan.role} · {plan.days??plan.weeks*7} days · {plan.tasks.filter(task=>task.done).length}/{plan.tasks.length} done</option>)}
+        </select></label>}<div><h2>{current.job_title||roles.find(([key])=>key===current.role)?.[1]}</h2>
+        {current.job_title&&<p><Link className="text-link" to={'/workspace/opportunities/'+current.opportunity_id}>View original listing in Nexora <ArrowRight size={14}/></Link> {current.job_company&&<> · {current.job_company}</>}</p>}
+        <p>{current.days?current.days+" days":current.weeks+" weeks"} · {current.minutes} min per weekday · {done} / {current.tasks.length} tasks complete</p></div><progress value={done} max={current.tasks.length} aria-label="Roadmap completion"/></Surface>
         {Object.entries(groups||{}).map(([week,tasks])=><div className="roadmap-week" key={week}><span className="week-mark">{week}</span><Surface><SectionTitle title={'Week '+week}/>{tasks.map(task=><TaskRow key={task.id} task={task} onChange={updated=>setCreated({...current,tasks:current.tasks.map(item=>item.id===updated.id?updated:item)})}/>)}</Surface></div>)}</>}
     </>}</Wait>
   </div>

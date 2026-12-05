@@ -131,13 +131,34 @@ def test_source_refresh_deduplicates_and_preserves_catalogue_on_outage(settings)
 
 def test_eligibility_and_skill_evidence_are_independent():
     requirements = {"years": [2028], "required": ["Python", "Git"], "preferred": ["SQL", "Python"]}
-    profile = {"skills": [{"name": "Python", "evidence": "CSV validation"}, {"name": "SQL", "evidence": ""}]}
+    profile = {"skills": [{"name": "Python", "evidence": "CSV validation"}, {"name": "SQL", "evidence": "", "resume_supported": True}]}
     unknown = career.assess(profile, requirements)
     assert unknown["eligibility"] == "Needs verification"
     assert unknown["compatibility"] == 50
     assert [row["state"] for row in unknown["evidence"]] == ["Demonstrated", "Missing evidence", "Declared"]
+    assert unknown["evidence"][2]["resume_supported"]
     assert career.assess({**profile, "graduation_year": 2027}, requirements)["eligibility"] == "Requirements unmet"
     assert career.assess({**profile, "graduation_year": 2028}, requirements)["eligibility"] == "Listed requirements met"
+    assert career.assess({}, {"experience_years": 0})["checks"][0]["state"] == "Met"
+    assert career.assess({}, {"experience_years": 1})["checks"][0]["state"] == "Unverified"
+    assert career.assess({"branch": "CSE"}, {"branches": ["Computer Science and Engineering"]})["checks"][0]["state"] == "Met"
+
+
+def test_plan_links_only_supported_resources_and_checks():
+    tasks = career.plan_tasks("backend", {}, 2, 25, "hands-on",
+                              {"required": ["Kubernetes", "Unknown framework"], "preferred": ["dsa"]})
+    by_key = {task["task_key"]: task for task in tasks}
+    assert by_key["study:Kubernetes"]["resource"]["url"].startswith("https://kubernetes.io/")
+    assert by_key["study:Unknown framework"]["resource"] == {}
+    assert by_key["study:dsa"]["resource"]["url"].startswith("https://algs4.cs.princeton.edu/")
+    assert by_key["checkpoint:data structures"]["resource"]["prompt"] == "Check my dsa"
+    assert by_key["checkpoint:data structures"]["week"] >= by_key["study:dsa"]["week"]
+    fallback = career.plan_tasks("backend", {}, 1, 15, "hands-on", {})
+    assert fallback[0]["detail"].startswith("Suggested role practice.")
+    covered = career.plan_tasks("backend", {"assessed_skills": ["python"]}, 1, 15, "hands-on", {"required": ["Python"]})
+    assert [task["title"] for task in covered if task["task_key"].startswith("study:")] == ["Practice Python"]
+    unassessed = career.plan_tasks("backend", {}, 1, 15, "hands-on", {"required": ["Kubernetes"]})
+    assert next(task for task in unassessed if task["task_key"].startswith("checkpoint"))["resource"] == {}
 
 
 def test_demo_reminders_are_private_and_read_state_persists(client, settings):

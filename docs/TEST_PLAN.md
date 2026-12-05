@@ -25,7 +25,7 @@ In a separate terminal, run `NEXORA_API_PROXY=http://127.0.0.1:8088 npm --prefix
 NEXORA_TEST_AI_FIXTURE=1 NEXORA_E2E_LIVE=1 NEXORA_TEST_URL=http://127.0.0.1:5174 NEXORA_CHROMIUM=/usr/bin/google-chrome npm --prefix frontend run test:e2e
 ```
 
-## Latest run on 5 December 2026 IST
+## Earlier integration run on 5 December 2026 IST
 
 - **Backend:** 25 pytest tests passed. Coverage includes account isolation, PDF and DOCX parsing, invalid files, partial AI drafts, saving a local draft after a provider failure, application confirmation, reminders, interview turns and migration of the existing chat.
 - **Chromium:** All five scenarios passed. Checked first sign-in, both profile setup paths, invalid key handling, resume and certificate review, chat history and deletion, jobs panel sizing and scrolling, mobile views, job detail links, tracker changes, a saved study plan, notifications and all 11 demo stages. Browser AI replies use an explicit fixture. Employer job results use a copy of the imported catalogue.
@@ -44,3 +44,16 @@ Run application-page checks with `.venv/bin/python -m app.db.verify_job_links --
 - The same live check created a 20-day plan at 25 minutes a day from a selected job and through chat, then completed and annotated a task. It adjusted the schedule and checked that progress remained. It also verified a live DOCX AI draft and mock interview feedback with a synthetic student.
 - The API returned HTTP 500 for a selected-job plan because the plan was flushed to SQLite before setting its role. The fixed path fills the plan before insertion. Broad search and explicit study-plan prompts completed without an AI key.
 - **Regression suite:** 26 pytest tests and five Chromium scenarios passed. Chromium uses an AI fixture. The Vite build passed with its entry chunk size warning. The database schema stays at revision 0006.
+
+## Job-to-study workflow check on 5 December 2026 IST
+
+| Check | Result |
+|---|---|
+| Backend | 28 pytest tests passed. The new checks cover no-experience eligibility, branch aliases, supported plan resources, practice without AI, retained skill-check feedback, and leaving explicit full-time and pay filters in place. |
+| Browser | All five Chromium scenarios passed on a disposable catalogue copy with an AI fixture. The new assertions cover practice priorities in job details, a plan linked to the original listing, and starting and completing a local skill check from a plan. |
+| Production build | TypeScript and Vite passed. The main JS bundle is about 648 kB minified and 206 kB gzip. It still triggers Vite's 500 kB warning. |
+| Database | Alembic reports revision 0006 at head and no schema differences. The live database passed the SQLite quick check and had zero foreign-key violations. The verification used read-only queries and disposable copies. |
+| Live AgentRouter | A structured connection check passed through Claude Code with DeepSeek V4.1 Flash. With a synthetic student, the prompt to find software engineering internships in Bengaluru checked 2,812 catalogue records and found one matching result. The same listing produced a match and a 20-day plan. After a task update, rereading the plan confirmed completion persisted. |
+| Live public boards | All 11 configured boards responded with 2,809 mappable records before deduplication. This was a read-only fetch. The stored catalogue was left as it was. Feed records and verified application pages are separate measures. |
+
+Run figures describe the snapshots and prompts tested. Direct DeepSeek and authorised Reddit access were outside this live check. The original 673 listing recheck is recorded above.

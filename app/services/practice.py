@@ -18,7 +18,19 @@ CHECKS = {
     "dsa": ("Binary search repeatedly halves a sorted range. What is its worst-case time complexity in Big O?", "o(logn)",
             "Each step halves the range, requiring a logarithmic number of steps."),
 }
-ALIASES = {"data structures": "dsa", "cpp": "c++"}
+ALIASES = {"data structures": "dsa", "data structures and algorithms": "dsa", "cpp": "c++"}
+STOP_COMMANDS = {"stop", "cancel", "stop interview", "end interview", "cancel practice"}
+
+
+def check_topic(value):
+    key = value.strip().casefold()
+    return ALIASES.get(key, key)
+
+
+def local_check(message):
+    request = re.fullmatch(r"check (?:my )?(.+)", message.strip().rstrip(".!?"), re.I)
+    topic = check_topic(request[1]) if request else None
+    return topic if topic in CHECKS else None
 
 
 # The software questions adapt DeepInterview's generic software engineer intern playbook.

@@ -87,7 +87,9 @@ def install(api, *, engine, settings, Db, Student, profile_of, visible_job, job_
         except HTTPException:
             return None
         app = db.scalar(select(Application).where(Application.user_id == user.id, Application.opportunity_id == job_id))
-        return {"job": job_dict(job, source), "match": assessment(job, profile), "saved": bool(app),
+        match = assessment(job, profile)
+        return {"job": job_dict(job, source),
+                "match": {**match, "practice": career.practice_priorities(match["evidence"])}, "saved": bool(app),
                 "careers_url": CAREERS_PAGES.get(job.company)}
 
     def page(state, db, user, profile, offset=0):
@@ -289,7 +291,7 @@ and evidence (a short resume excerpt or empty string). Leave unknown fields out.
                         links.append({"title": "Open application tracker", "url": "/workspace/applications?job=" + pending["job_id"], "kind": "Nexora"})
                     state.pop("pending", None)
             elif active:
-                if message.casefold().strip(" .!") in {"stop", "cancel", "stop interview", "end interview", "cancel practice"}:
+                if message.casefold().strip(" .!?") in practice.STOP_COMMANDS:
                     state.pop("practice")
                     follow_up = "Practice ended. You can ask for another session whenever you are ready."
                 elif active["kind"] == "assessment":
@@ -303,8 +305,9 @@ and evidence (a short resume excerpt or empty string). Leave unknown fields out.
                         original = stored_profile.data
                         demonstrated = sorted({*original.get("assessed_skills", []), topic})
                         stored_profile.data = {**original, "assessed_skills": demonstrated}
-                    for task in db.scalars(select(Task).join(Roadmap).where(Roadmap.user_id == user.id, Task.done.is_(False))):
-                        if task.task_key.casefold() == "study:" + topic or (topic == "dsa" and task.task_key == "study:Data structures"):
+                    for task in db.scalars(select(Task).join(Roadmap).where(Roadmap.user_id == user.id, Task.done.is_(False),
+                                                                             Task.task_key.startswith("study:"))):
+                        if practice.check_topic(task.task_key.removeprefix("study:")) == topic:
                             tip = ("Assessment follow-up: try a harder example without notes." if correct else
                                    "Assessment follow-up: review the worked example before trying this task again.")
                             task.detail = task.detail.split("\nAssessment follow-up:", 1)[0] + "\n" + tip
@@ -449,8 +452,7 @@ and evidence (a short resume excerpt or empty string). Leave unknown fields out.
                         state["pending"] = {"id": uuid4().hex, "job_id": primary.id, "title": primary.title, "fields": fields}
                         follow_up = f"Confirm that you want to record {primary.title} at {primary.company} as {status}."
                 elif decision.action == "assess_skill":
-                    topic = (decision.interview_topic or "").strip().casefold()
-                    topic = practice.ALIASES.get(topic, topic)
+                    topic = practice.check_topic(decision.interview_topic or "")
                     if topic not in practice.CHECKS:
                         follow_up = "Which skill should I check? Try Python, SQL, C++, DSA or probability."
                     else:
@@ -512,15 +514,14 @@ and evidence (a short resume excerpt or empty string). Leave unknown fields out.
                     follow_up = f"I saved your {days}-day study plan at {plan['minutes']} minutes per study day.\n\nFirst steps\n" + "\n".join(
                         f"• Week {task['week']} · {task['title']}" for task in plan["tasks"][:4]
                     )
-                    steps.append(f"Saved a {days}-day plan with activities, a skill checkpoint and progress tracking.")
+                    steps.append(f"Saved a {days}-day plan with activities, a progress check and task tracking.")
                     links.append({"title": "Open this study plan", "url": "/workspace/roadmap?plan=" + plan["id"], "kind": "Nexora"})
                 elif decision.action == "resume":
                     facts["note"] = "Use the confirmed student profile, which includes resume details the student chose to save."
                     steps.append("Read the student’s confirmed resume and profile details.")
                 elif decision.action in {"prepare", "project", "apply", "job"} and primary:
                     match = facts["jobs"][0]["match"]
-                    facts["practice"] = [{"skill": row["skill"], "activity": career.EXERCISES.get(row["skill"], "Build and test a small project using this skill.")}
-                                         for row in match["evidence"] if row["state"] != "Demonstrated"]
+                    facts["practice"] = career.practice_priorities(match["evidence"])
 
             if follow_up:
                 answer = follow_up
@@ -571,10 +572,15 @@ and evidence (a short resume excerpt or empty string). Leave unknown fields out.
         row = current_thread(db, user, thread)
         state = dict(row.state) if row else {}
         local_decision = None
-        if not input.focus and not input.confirm and not state.get("practice"):
+        active = state.get("practice")
+        if not input.focus and not input.confirm and not active:
             local_decision = chat.local_search(input.message, state.get("filters", {})) or chat.local_study_plan(input.message)
-        plan_button = input.focus == "plan" and input.job_id and not state.get("practice")
-        key = None if input.confirm or local_decision or plan_button else key_for(user)
+            if not local_decision and (topic := practice.local_check(input.message)):
+                local_decision = ChatIntent(action="assess_skill", interview_topic=topic)
+        plan_button = input.focus == "plan" and input.job_id and not active
+        local_practice = active and (active.get("kind") == "assessment"
+                                    or input.message.casefold().strip(" .!?") in practice.STOP_COMMANDS)
+        key = None if input.confirm or local_decision or plan_button or local_practice else key_for(user)
         if input.job_id:
             visible_job(db, input.job_id, user)
         if row is None:

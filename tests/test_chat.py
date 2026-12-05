@@ -172,15 +172,25 @@ def test_application_confirmation_assessment_and_mock_interview(tmp_path, monkey
         assert client.get("/api/applications").json()[0]["applied_on"] == str(ist_today())
         assert "30-day" in say("Prepare me in 30 days")["messages"][-1]["content"]
         assert client.get("/api/roadmaps").json()[0]["days"] == 30
-        say("Check Python")
-        assert say("2")["messages"][-1]["content"].startswith("Correct")
-        assert client.get("/api/profile").json()["data"]["assessed_skills"] == ["python"]
-        assert any("Assessment follow-up" in task["detail"] for task in client.get("/api/roadmaps").json()[0]["tasks"])
         assert "AI-generated" in say("Mock interview")["messages"][-1]["content"]
         for _ in range(3):
             say("It stores distinct values.")
         [session] = client.get("/api/interviews").json()
         assert len(session["answers"]) == 3 and session["questions"][0]["ai"]
+        client.delete("/api/chat/connection")
+        assert "Quick skill check" in say("Check my Python")["messages"][-1]["content"]
+        assert say("2")["messages"][-1]["content"].startswith("Correct")
+        assert client.get("/api/profile").json()["data"]["assessed_skills"] == ["python"]
+        plan = client.get("/api/roadmaps").json()[0]
+        assert any("Assessment follow-up" in task["detail"] for task in plan["tasks"])
+        job_id = first["results"]["items"][0]["job"]["id"]
+        assert client.post(f"/api/jobs/{job_id}/match").json()["practice"] == []
+        assert client.get("/api/gaps/software", params={"opportunity_id": job_id}).json()["practice"] == []
+        changed = client.put("/api/roadmaps/" + plan["id"], json={"role":"software", "days":21}).json()
+        assert any("Assessment follow-up" in task["detail"] for task in changed["tasks"])
+
+        assert "Quick skill check" in say("Check my DSA")["messages"][-1]["content"]
+        assert "Practice ended" in say("stop interview")["messages"][-1]["content"]
 
 
 def test_agentrouter_encryption_and_transport(tmp_path, monkeypatch):
@@ -437,3 +447,13 @@ def test_broad_search_correction_and_full_catalogue(tmp_path, monkeypatch):
         plan = client.get("/api/roadmaps").json()[0]
         assert plan["days"] == 20 and plan["minutes"] == 25
         assert max(task["minutes"] for task in plan["tasks"]) <= 25
+
+
+def test_correction_keeps_explicit_non_internship_filters():
+    from app.schemas import ChatIntent
+    from app.services import chat
+
+    filters, corrected = chat.search_filters("No internships", ChatIntent(action="search"),
+                                             {"employment":"Full-time", "minimum_monthly_inr":25000})
+    assert corrected
+    assert filters == {"employment":"Full-time", "minimum_monthly_inr":25000, "exclude_internships":True}

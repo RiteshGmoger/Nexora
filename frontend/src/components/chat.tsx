@@ -7,7 +7,7 @@ import { useAccount } from './workspace'
 import { ChatDocument } from './chat-document'
 import { StudentSetup } from './student-setup'
 import { DropdownMenu, MenuAction, MenuLink } from './ui/dropdown-menu'
-import { ActionLink, Brand, Busy, Feedback, MatchView } from './shared'
+import { ActionLink, Brand, Busy, Feedback, MatchView, PracticePreview } from './shared'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 
@@ -142,7 +142,8 @@ function JobDetails({card,onClose,onSave,onAsk,onChecked}:{card:ChatJob;onClose:
     <JobActions card={card} onSave={onSave}/>
     <section><h3>Can I apply?</h3><MatchView value={match} sectioned/></section>
     <section><h3>Get ready for this job</h3>
-      {match.evidence.some(item=>item.state!=='Demonstrated'&&item.requirement==='required')?<p>Start with the required skills missing from your profile or needing a stronger example. Add a project that shows how you used each skill.</p>:<p>Read the full listing and prepare a clear example of relevant work.</p>}
+      <PracticePreview match={match}/>
+      <ActionLink to={'/workspace/roadmap?job='+encodeURIComponent(job.id)}>Make a study plan <ArrowRight size={15}/></ActionLink>
       <DropdownMenu align="start" trigger={<Button variant="outline"><MessageCircle size={15}/> Ask Nexora <ChevronDown size={15}/></Button>}>
         <MenuAction onClick={()=>onAsk('Am I eligible for this job?', 'job')}>Can I apply?</MenuAction>
         <MenuAction onClick={()=>onAsk('Which skills should I learn for this job?', 'skills')}>Skills to learn</MenuAction>
