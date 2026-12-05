@@ -5,6 +5,29 @@ from urllib.parse import urlsplit
 import httpx
 
 
+JANE_STREET = "https://www.janestreet.com"
+
+
+def official_interview_material(company, role):
+    """Reviewed public employer material. URLs are curated, not supplied by the model."""
+    if company.casefold().strip() != "jane street":
+        return [], []
+    resources = [{"title": "Jane Street interview guide", "url": JANE_STREET + "/join-jane-street/interviewing/",
+                  "kind": "Official company guide"}]
+    notes = []
+    if re.search(r"\b(?:trad(?:e|er|ing)|quantitative research|quant research)\b", role, re.I):
+        resources.extend([
+            {"title": "Jane Street trading mock interview", "url": JANE_STREET + "/trading-interviews/", "kind": "Official mock interview"},
+            {"title": "Probability & Markets worked examples", "url": JANE_STREET + "/static/pdfs/trading-interview.pdf", "kind": "Official practice material"},
+        ])
+        notes.append("Jane Street’s guide covers probability, statistics and problem solving. Its workbook has a worked example about rolling a 7 with two dice.")
+    elif re.search(r"\b(?:software|dev(?:eloper|elopment)?|engineer(?:ing)?)\b", role, re.I):
+        resources.append({"title": "Jane Street software engineering interview and example", "url": JANE_STREET + "/preparing-for-a-software-engineering-interview/",
+                          "kind": "Official mock interview"})
+        notes.append("Jane Street recommends using a language you know well. Its guide shows a sample programming interview focused on working through coding problems together.")
+    return resources, notes
+
+
 def reddit_reports(settings, company, role):
     if not all((settings.reddit_client_id, settings.reddit_client_secret, settings.reddit_user_agent)):
         return [], "Reddit API access is not configured."
@@ -24,8 +47,9 @@ def reddit_reports(settings, company, role):
                 path = post.get("permalink", "")
                 if post.get("over_18") or not path.startswith("/r/") or company.casefold() not in text or role.casefold() not in text or not re.search(r"\b(?:my interview|i interviewed|interview experience|i was asked|they asked me)\b", text):
                     continue
+                timestamp = post.get("created_utc")
                 reports.append({"title": title[:180], "summary": summary[:1400], "role": role, "company": company,
-                    "date": post.get("created_utc"), "url": "https://www.reddit.com" + path, "kind": "Candidate-reported discussion"})
+                    "date": timestamp if isinstance(timestamp, (int, float)) and 0 < timestamp < 4102444800 else None, "url": "https://www.reddit.com" + path, "kind": "Candidate-reported discussion"})
             return reports[:5], None
     except (httpx.HTTPError, ValueError, KeyError, TypeError):
         return [], "Reddit could not be reached."

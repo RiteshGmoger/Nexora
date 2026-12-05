@@ -13,8 +13,10 @@ def test_connection(key):
 def complete(key, messages, **_):
     assert key == "mock-ok-browser"
     if messages[0]["content"].startswith("Return JSON for a resume"):
-        return {"name": "UI Student", "degree": "BCA"}
+        return {"name": "UI Student", "degree": "BCA", "graduation_year": "not specified", "skills": ["Python", 4]}
     text = json.loads(messages[-1]["content"])["message"].lower()
+    if "real interview" in text:
+        return {"action":"interview", "company":"Jane Street", "role":"Quantitative Trader"}
     if "btech" in text:
         return {"action":"profile_update","profile_patch":{"degree":"BTech","branch":"CSE"}}
     if "which city" in text:

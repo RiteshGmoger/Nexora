@@ -77,6 +77,19 @@ def recommend(profile: dict, interests: list[str]):
     return [row for _, row in sorted(results, key=lambda item: -item[0])]
 
 
+
+def role_for_job(title):
+    for pattern, role in (
+        (r"(?:quant|trader).*(?:developer|engineer)|(?:developer|engineer).*quant", "quant-dev"),
+        (r"quant|trader", "quant-research"), (r"back.?end|platform engineer", "backend"),
+        (r"machine learning|\bai\b", "ml"), (r"data scientist|data science|data analyst", "data"),
+        (r"security", "security"), (r"cloud|devops", "cloud"), (r"research", "research"),
+        (r"software|developer|front.?end", "software"),
+    ):
+        if re.search(pattern, title, re.I):
+            return role
+    return None
+
 def degree_key(value):
     text = re.sub(r"[^a-z]", "", str(value).casefold())
     equivalents = {"bacheloroftechnology": "btech", "bachelorofengineering": "be",
@@ -153,7 +166,6 @@ def plan_tasks(role: str, profile: dict, weeks: int, minutes: int, style: str, r
     topics = [row["skill"] for row in gaps] or skills[:2]
     challenge = {"beginner": "Start with one small worked example.", "intermediate": "Try it without notes and test a second case.",
                  "advanced": "Measure a trade-off and explain why your solution handles edge cases."}.get(difficulty, "")
-    budget = minutes * 5
     tasks = []
     for index, topic in enumerate(topics):
         label, link = RESOURCES.get(topic, ("MDN curriculum", "https://developer.mozilla.org/en-US/curriculum/"))
@@ -161,12 +173,12 @@ def plan_tasks(role: str, profile: dict, weeks: int, minutes: int, style: str, r
         tasks.append(dict(task_key="study:" + topic, week=min(weeks, index + 1), title=f"Practice {topic}",
             detail=f"{reason} {EXERCISES.get(topic, 'Build one small example and explain how you know it works.')} " +
                 ("Write a short explanation before coding." if style == "reading" else "Keep a short record of what you tried.") + (f" {challenge}" if challenge else ""),
-            resource=dict(title=label, url=link), minutes=max(10, min(90, budget // 8))))
+            resource=dict(title=label, url=link), minutes=min(45, minutes)))
     tasks.extend([
-        dict(task_key="project", week=max(1, weeks - 1), title="Build one portfolio proof", detail=f"Combine {', '.join(topics[:2])} in a small project for {title.lower()}. Document the goal, your decisions, and how to reproduce the result.", resource=dict(title="GitHub README guidance", url="https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-readmes"), minutes=max(15, min(120, budget // 3))),
+        dict(task_key="project", week=max(1, weeks - 1), title="Work on a small project", detail=f"Combine {', '.join(topics[:2])} in a small project for {title.lower()}. Document the goal, your decisions, and how to reproduce the result.", resource=dict(title="GitHub README guidance", url="https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-readmes"), minutes=min(90, minutes)),
         dict(task_key="checkpoint", week=max(1, weeks // 2), title="Check one priority skill",
              detail=f"Try a question about {topics[0]} without notes. Ask Nexora in chat to check this skill, then revisit any mistake.",
              resource=dict(title="Open AI chat", url="/workspace"), minutes=min(30, minutes)),
-        dict(task_key="interview", week=weeks, title="Practice explaining your trade-offs", detail="Explain one project decision, one failure mode and one improvement. Record what you want to revisit.", resource=dict(title="Open practice interviews", url="/workspace/interview"), minutes=max(10, min(45, budget // 9))),
+        dict(task_key="interview", week=weeks, title="Practise explaining a project", detail="Explain one project decision, one failure mode and one improvement. Record what you want to revisit.", resource=dict(title="Open practice interviews", url="/workspace/interview"), minutes=min(45, minutes)),
     ])
     return tasks

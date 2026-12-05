@@ -186,8 +186,11 @@ class Audit(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
 
-class ChatWorkspace(Base):
-    __tablename__ = "chat_workspaces"
-    user_id: Mapped[str] = user_fk(primary_key=True)
+class ChatThread(Base):
+    __tablename__ = "chat_threads"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    user_id: Mapped[str] = user_fk()
+    title: Mapped[str] = mapped_column(String(100), default="New chat")
     state: Mapped[dict] = mapped_column(JSON, default=dict)
     revision: Mapped[int] = mapped_column(default=1)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now)

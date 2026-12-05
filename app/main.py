@@ -12,11 +12,11 @@ from urllib.parse import quote
 
 import httpx
 
-from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
+from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, Response, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.responses import JSONResponse
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -25,7 +25,7 @@ from app.dates import ist_today
 from app.chat_routes import install as install_chat
 from app.db.engine import make_engine, migrate
 from app.db.models import (
-    Application, ApplicationEvent, Assessment, Audit, ChatWorkspace, Interview, Opportunity, Profile, Resume, Roadmap,
+    Application, ApplicationEvent, Assessment, Audit, ChatThread, Interview, Opportunity, Profile, Resume, Roadmap,
     SessionToken, Source, Task, User, now,
 )
 from app.db.seed_demo import PERSONAS, copy_workspace, demo_email, seed
@@ -34,7 +34,7 @@ from app.schemas import (
     ProfileData, Register, ReminderRead, TaskInput,
 )
 from app.security import RateLimit, password_hash, password_matches, student_policy, token_digest
-from app.services import career, coaching, link_checks, reminders, resumes, sources
+from app.services import career, chat, coaching, deepseek, link_checks, reminders, resumes, sources
 
 logger = logging.getLogger("nexora")
 
@@ -52,7 +52,7 @@ def audit(db, user, action, detail=None):
 
 
 def job_dict(job, source):
-    return {**record(job, "url_key"), "status": sources.status_of(job), "demo": source.demo, "source": source.label,
+    return {**record(job, "url_key"), "employment": sources.job_type(job.employment, job.title), "status": sources.status_of(job), "demo": source.demo, "source": source.label,
             "source_url": source.url, "source_error": source.error}
 
 
@@ -344,7 +344,7 @@ def create_app(settings=None):
         return Response(row.content, media_type=content_type, headers={"Content-Disposition": "attachment; filename*=UTF-8''" + quote(row.filename)})
 
     @api.post("/api/resumes/{key}/confirm")
-    def confirm_resume(key: str, input: ProfileData, db: Session = Db, user: User = Student):
+    def confirm_resume(key: str, input: ProfileData, thread: str | None = None, db: Session = Db, user: User = Student):
         row = owned(db, Resume, key, user)
         if row.status == "failed":
             raise HTTPException(409, "Upload a readable document or tell Nexora the details in chat.")
@@ -358,10 +358,12 @@ def create_app(settings=None):
         if input.name:
             user.name = input.name
         row.status = "confirmed"
-        chat_row = db.get(ChatWorkspace, user.id)
+        chat_row = owned(db, ChatThread, thread, user) if thread else db.scalar(
+            select(ChatThread).where(ChatThread.user_id == user.id).order_by(ChatThread.updated_at.desc()).limit(1)
+        )
         incomplete = not (profile.data.get("graduation_year") and profile.data.get("skills"))
         if not chat_row and incomplete:
-            db.add(ChatWorkspace(user_id=user.id, state={"profile_flow": True}))
+            db.add(ChatThread(user_id=user.id, state={"profile_flow": True}))
         elif chat_row and bool(chat_row.state.get("profile_flow")) != incomplete:
             chat_row.state = {**chat_row.state, "profile_flow": incomplete}
             chat_row.revision += 1
@@ -409,7 +411,9 @@ def create_app(settings=None):
 
     @api.get("/api/jobs")
     def jobs(q: str = "", employment: str = "", workplace: str = "", category: str = "",
-             scope: str = "all", order: str = "recent", show_closed: bool = False, db: Session = Db, user: User = Student):
+             scope: str = "all", order: str = "recent", show_closed: bool = False,
+             page_size: int | None = Query(None, ge=1, le=150), offset: int = Query(0, ge=0),
+             db: Session = Db, user: User = Student):
         linked = select(Opportunity, Source).join(Source)
         if not user.demo or scope == "live":
             linked = linked.where(Source.demo.is_(False))
@@ -418,38 +422,44 @@ def create_app(settings=None):
         if scope == "saved":
             linked = linked.join(Application, Application.opportunity_id == Opportunity.id).where(Application.user_id == user.id, Application.status == "Saved")
         if q.strip():
-            from sqlalchemy import or_
             phrase = q.strip()[:120]
             linked = linked.where(or_(*(col.icontains(phrase, autoescape=True) for col in (Opportunity.title, Opportunity.company, Opportunity.location, Opportunity.description))))
         if not show_closed:
-            from sqlalchemy import or_
             linked = linked.where(Opportunity.status == "active", or_(Opportunity.deadline.is_(None), Opportunity.deadline >= ist_today().isoformat()))
-        for text, col in ((employment, Opportunity.employment), (workplace, Opportunity.workplace), (category, Opportunity.category)):
+        for text, col in ((workplace, Opportunity.workplace), (category, Opportunity.category)):
             if text:
                 linked = linked.where(col.icontains(text[:100], autoescape=True))
         ordering = (Opportunity.title, Opportunity.id) if order == "title" else (Opportunity.verified_at.desc().nulls_last(), Opportunity.title, Opportunity.id)
-        records = db.execute(linked.order_by(*ordering).limit(750 if order == "match" else 150)).all()
+        candidates = db.execute(linked.order_by(*ordering)).all()
+        wanted_type = sources.employment_label(employment)
+        if wanted_type:
+            candidates = [(job, source) for job, source in candidates
+                          if (sources.job_type(job.employment, job.title) or "").casefold() == wanted_type.casefold()]
         if order == "match":
             profile = profile_of(db, user).data
+            eligibility = {"Listed requirements met": 0, "Needs verification": 1, "Requirements unmet": 2, "Listing closed": 3}
 
             def rank(item):
                 job, _ = item
                 result = career.assess(profile, job.requirements, location=job.location,
                     employment=job.employment, workplace=job.workplace, deadline=job.deadline, status=sources.status_of(job))
-                eligibility = {"Listed requirements met": 0, "Needs verification": 1, "Requirements unmet": 2, "Listing closed": 3}
                 compatibility = result["compatibility"]
                 return (eligibility[result["eligibility"]], -(compatibility if compatibility is not None else -1), job.title, job.id)
 
-            records.sort(key=rank)
+            candidates.sort(key=rank)
         seen_urls = set()
-        results = []
-        for row, source in records:
+        records = []
+        for row, source in candidates:
             if row.url and row.url_key in seen_urls:
                 continue
             if row.url:
                 seen_urls.add(row.url_key)
-            results.append(job_dict(row, source))
-        return results[:150]
+            records.append((row, source))
+        end = offset + (page_size or 150)
+        items = [job_dict(row, source) for row, source in records[offset:end]]
+        if page_size is None:
+            return items
+        return {"items": items, "total": len(records), "next": end if end < len(records) else None}
 
     @api.get("/api/jobs/{key}")
     def job_details(key: str, db: Session = Db, user: User = Student):
@@ -514,19 +524,23 @@ def create_app(settings=None):
         return [plan_dict(db, plan) for plan in db.scalars(select(Roadmap).where(Roadmap.user_id == user.id).order_by(Roadmap.updated_at.desc()))]
 
     def fill_plan(db, plan, input, user, *, commit=True, difficulty=None):
-        selected_role(input.role)
         job_id = input.opportunity_id if "opportunity_id" in input.model_fields_set else plan.opportunity_id
-        requirements = visible_job(db, job_id, user)[0].requirements if job_id else None
+        job = visible_job(db, job_id, user)[0] if job_id else None
+        profile = profile_of(db, user).data
+        role = input.role or (career.role_for_job(job.title) if job else None) or career.recommend(profile, [])[0]["id"]
+        selected_role(role)
+        requirements = job.requirements if job else None
         days = input.days or (plan.days if plan.weeks == input.weeks else None) or input.weeks * 7
         weeks = (days + 6) // 7
         if weeks > 12:
             raise HTTPException(422, "Choose a study plan up to 84 days.")
         plan.opportunity_id, plan.days = job_id, days
-        plan.role, plan.weeks, plan.minutes, plan.style = input.role, weeks, input.minutes, input.style
+        plan.role, plan.weeks, plan.minutes, plan.style = role, weeks, input.minutes, input.style
         plan.updated_at = now()
+        db.add(plan)
         db.flush()
         existing = {row.task_key: row for row in db.scalars(select(Task).where(Task.roadmap_id == plan.id))}
-        for item in career.plan_tasks(input.role, profile_of(db, user).data, weeks, input.minutes, input.style, requirements, difficulty=difficulty):
+        for item in career.plan_tasks(role, profile, weeks, input.minutes, input.style, requirements, difficulty=difficulty):
             key = item["task_key"]
             row = existing.pop(key, None)
             if row:
@@ -539,7 +553,7 @@ def create_app(settings=None):
                 row.week = min(row.week, plan.weeks)
             else:
                 db.delete(row)
-        audit(db, user, "roadmap.generated", {"role": input.role})
+        audit(db, user, "roadmap.generated", {"role": role})
         db.flush()
         if commit:
             db.commit()
@@ -551,7 +565,6 @@ def create_app(settings=None):
 
     def create_study_plan(input, db, user, *, commit=True, difficulty=None):
         plan = Roadmap(user_id=user.id)
-        db.add(plan)
         return fill_plan(db, plan, input, user, commit=commit, difficulty=difficulty)
 
     @api.put("/api/roadmaps/{key}")
@@ -627,7 +640,10 @@ def create_app(settings=None):
 
     @api.get("/api/interviews")
     def interviews(db: Session = Db, user: User = Student):
-        return [record(row, "user_id") for row in db.scalars(select(Interview).where(Interview.user_id == user.id).order_by(Interview.created_at.desc()).limit(30))]
+        threads = {row.state["practice"]["id"]: row.id for row in db.scalars(select(ChatThread).where(ChatThread.user_id == user.id))
+                   if row.state.get("practice", {}).get("kind") == "interview"}
+        return [{**record(row, "user_id"), "thread_id": threads.get(row.id)} for row in db.scalars(
+            select(Interview).where(Interview.user_id == user.id).order_by(Interview.created_at.desc()).limit(30))]
 
     @api.post("/api/interviews", status_code=201)
     def new_interview(input: InterviewStart, db: Session = Db, user: User = Student):
@@ -661,7 +677,13 @@ def create_app(settings=None):
             raise HTTPException(429, "External coaching reached its request limit.")
         if user.demo:
             input.external_consent = False
-        result = coaching.coach(settings, input)
+        credential = api.state.deepseek_keys.get(user.id) if input.external_consent else None
+        if credential:
+            profile = chat.limited_profile(profile_of(db, user).data)
+            db.commit()
+            result = coaching.connected_coach(credential, input, profile)
+        else:
+            result = coaching.coach(settings, input)
         audit(db, user, "coach.suggestion", {"provider": result["provider"], "tokens": result["tokens"], "cost": result["cost"]})
         db.commit()
         return result
@@ -670,8 +692,9 @@ def create_app(settings=None):
     def export(db: Session = Db, user: User = Student):
         own_models = (Assessment, Interview, Audit)
         data = {model.__tablename__: [record(row, "user_id") for row in db.scalars(select(model).where(model.user_id == user.id))] for model in own_models}
-        chat = db.get(ChatWorkspace, user.id)
-        return {**data, "chat": chat.state if chat else {}, "account": public_user(user), "profile": get_profile(db, user), "resumes": list_resumes(db, user),
+        chats = [record(row, "user_id") for row in db.scalars(select(ChatThread).where(ChatThread.user_id == user.id)
+                 .order_by(ChatThread.updated_at.desc()))]
+        return {**data, "chat": chats[0]["state"] if chats else {}, "chats": chats, "account": public_user(user), "profile": get_profile(db, user), "resumes": list_resumes(db, user),
                 "roadmaps": plans(db, user), "applications": applications(db, user)}
 
     @api.delete("/api/account")

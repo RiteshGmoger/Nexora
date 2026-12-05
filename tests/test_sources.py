@@ -19,9 +19,9 @@ def test_worldwide_and_separate_application_links(tmp_path):
         result = sources.refresh(db,[("lever","example","Example"),("ashby","example","Example")],
                                  fetch=lambda url: [lever] if "lever.co" in url else [ashby,{**ashby,"isListed":False}])
         assert [row["count"] for row in result] == [1,1]
-        usa,_,_ = chat.catalogue(db,{"location":"USA"},{})
-        europe,_,_ = chat.catalogue(db,{"location":"Europe"},{})
-        world,_,_ = chat.catalogue(db,{"location":"worldwide"},{})
+        usa = chat.catalogue(db,{"location":"USA"},{}).matches
+        europe = chat.catalogue(db,{"location":"Europe"},{}).matches
+        world = chat.catalogue(db,{"location":"worldwide"},{}).matches
         assert usa[0][0].apply_url.endswith("/apply") and usa[0][0].country == "US"
         assert usa[0][0].url != usa[0][0].apply_url
         assert usa[0][0].first_seen

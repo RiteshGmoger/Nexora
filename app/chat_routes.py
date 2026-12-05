@@ -1,21 +1,24 @@
 """Private chat, DeepSeek setup, and catalogue pagination routes."""
 from datetime import datetime, timezone
 import json
+import logging
+import re
 from zoneinfo import ZoneInfo
 from uuid import uuid4
 
 from fastapi import HTTPException, Query
 from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import ValidationError
 from sqlalchemy import select, update
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.dates import ist_today
-from app.db.models import Application, Audit, ChatWorkspace, Interview, Resume, Roadmap, Source, Task, now
-from app.schemas import ApplicationInput, ChatInput, ChatIntent, DeepSeekInput, PlanInput, ProfileData
+from app.db.models import Application, Audit, ChatThread, Interview, Opportunity, Resume, Roadmap, Source, Task, now
+from app.schemas import ApplicationInput, ChatInput, ChatIntent, DeepSeekInput, PlanInput, ProfileData, Skill
 from app.security import RateLimit
 from app.services import career, chat, deepseek, practice, public_research, resumes, sources
 
+logger = logging.getLogger(__name__)
 PAGE_SIZE = 12
 CAREERS_PAGES = {"Cloudflare": "https://www.cloudflare.com/careers/", "Figma": "https://www.figma.com/careers/",
                  "Jane Street": "https://www.janestreet.com/join-jane-street/", "Groww": "https://groww.in/careers",
@@ -23,7 +26,6 @@ CAREERS_PAGES = {"Cloudflare": "https://www.cloudflare.com/careers/", "Figma": "
                  "Stripe": "https://stripe.com/jobs", "Spotify": "https://www.lifeatspotify.com/jobs",
                  "Zoox": "https://zoox.com/careers/", "Palantir": "https://www.palantir.com/careers/",
                  "Notion": "https://www.notion.com/careers"}
-INTERVIEW_GUIDES = {"jane street": "https://www.janestreet.com/join-jane-street/interviewing/"}
 
 
 def event(kind, **data):
@@ -91,23 +93,48 @@ def install(api, *, engine, settings, Db, Student, profile_of, visible_job, job_
     def page(state, db, user, profile, offset=0):
         ids = state.get("results", [])
         cards = [card for key in ids[offset:offset + PAGE_SIZE] if (card := job_card(db, key, user, profile))]
-        return {"items": cards, "total": len(ids), "next": offset + PAGE_SIZE if offset + PAGE_SIZE < len(ids) else None}
+        return {"items": cards, "total": len(ids), "next": offset + PAGE_SIZE if offset + PAGE_SIZE < len(ids) else None,
+                **state.get("search_summary", {})}
 
-    def read_state(db, user):
-        row = db.get(ChatWorkspace, user.id)
-        return row.state if row else {}
+    def current_thread(db, user, thread):
+        if thread:
+            return owned(db, ChatThread, thread, user)
+        return db.scalar(select(ChatThread).where(ChatThread.user_id == user.id)
+                         .order_by(ChatThread.updated_at.desc(), ChatThread.id.desc()).limit(1))
+
+    def thread_summary(row):
+        return {"id": row.id, "title": row.title, "updated_at": row.updated_at}
+
+    @api.get("/api/chat/threads")
+    def list_threads(db=Db, user=Student):
+        return [thread_summary(row) for row in db.scalars(select(ChatThread).where(ChatThread.user_id == user.id)
+                .order_by(ChatThread.updated_at.desc(), ChatThread.id.desc()))]
+
+    @api.post("/api/chat/threads", status_code=201)
+    def new_thread(db=Db, user=Student):
+        row = ChatThread(user_id=user.id)
+        db.add(row)
+        db.commit()
+        return thread_summary(row)
+
+    @api.delete("/api/chat/threads/{thread_id}", status_code=204)
+    def delete_thread(thread_id: str, db=Db, user=Student):
+        row = owned(db, ChatThread, thread_id, user)
+        db.delete(row)
+        db.commit()
 
     @api.get("/api/chat")
-    def get_chat(db=Db, user=Student):
-        state = read_state(db, user)
-        return {"messages": state.get("messages", []), "searched": "results" in state,
+    def get_chat(thread: str | None = None, db=Db, user=Student):
+        row = current_thread(db, user, thread)
+        state = row.state if row else {}
+        return {"id": row.id if row else None, "messages": state.get("messages", []), "searched": "results" in state,
                 "results": page(state, db, user, profile_of(db, user).data),
-                "selected": state.get("selected"), "filters": state.get("filters", {}),
-                "pending": state.get("pending")}
+                "selected": state.get("selected"), "filters": state.get("filters", {}), "pending": state.get("pending")}
 
     @api.get("/api/chat/jobs")
-    def get_page(offset: int = Query(0, ge=0, le=50000), db=Db, user=Student):
-        return page(read_state(db, user), db, user, profile_of(db, user).data, offset)
+    def get_page(offset: int = Query(0, ge=0, le=50000), thread: str | None = None, db=Db, user=Student):
+        row = current_thread(db, user, thread)
+        return page(row.state if row else {}, db, user, profile_of(db, user).data, offset)
 
     @api.get("/api/chat/jobs/{job_id}")
     def get_card(job_id: str, db=Db, user=Student):
@@ -118,8 +145,8 @@ def install(api, *, engine, settings, Db, Student, profile_of, visible_job, job_
 
     @api.post("/api/resumes/{job_id}/ai-draft")
     def ai_draft(job_id: str, db=Db, user=Student):
-        key = key_for(user)
         row = owned(db, Resume, job_id, user)
+        key = key_for(user)
         if row.kind == "certificate":
             raise HTTPException(422, "Review certificates as supporting documents in chat.")
         try:
@@ -133,32 +160,57 @@ Allowed keys: name, university, degree, branch, academic_year, graduation_year, 
 certifications, achievements, links, skills. Arrays contain short strings except skills, an array of objects with name
 and evidence (a short resume excerpt or empty string). Leave unknown fields out. No inferred achievement, assessment, date, email or phone."""
         result = deepseek.complete(key, [chat.pack_message("system", prompt), chat.pack_message("user", text)], structured=True, max_tokens=2200)
-        if not isinstance(result, dict):
-            raise HTTPException(502, "DeepSeek could not make a resume draft. You can review the local draft.")
         allowed = {"name", "university", "degree", "branch", "academic_year", "graduation_year", "education",
                    "experience", "projects", "certifications", "achievements", "links", "skills"}
-        try:
-            parsed = ProfileData.model_validate({k: v for k, v in result.items() if k in allowed and v is not None})
-        except ValueError:
-            raise HTTPException(502, "DeepSeek returned unreadable details. You can review the local draft.") from None
-        draft = {k: v for k, v in parsed.model_dump(exclude_unset=True).items() if v}
+        draft = {}
+        for field in sorted(allowed & result.keys()):
+            value = result[field]
+            if field == "skills" and isinstance(value, list):
+                skills = []
+                for item in value[:70]:
+                    try:
+                        skill = Skill.model_validate({"name": item} if isinstance(item, str) else item)
+                        skills.append({"name": skill.name, "evidence": skill.evidence})
+                    except ValidationError:
+                        continue
+                value = skills
+            if field in {"education", "experience", "projects", "certifications", "achievements", "links"} and isinstance(value, list):
+                value = [item.strip()[:450] for item in value if isinstance(item, str) and item.strip()][:24]
+            if field == "name" and isinstance(value, str):
+                value = value.strip()[:100]
+            try:
+                parsed = ProfileData.model_validate({field: value}).model_dump()[field]
+            except ValidationError:
+                continue
+            if parsed:
+                draft[field] = parsed
+        if not draft:
+            raise HTTPException(502, "AI could not add readable resume details. You can still review and save the draft below.")
         return {"draft": draft}
 
-    def process(input, key, user, state, profile):
+    def process(input, key, user, thread_id, revision, state, profile, local_decision):
         message = input.message
         history = state.get("messages", [])
         ids = state.get("results", [])
         selection = input.job_id if "job_id" in input.model_fields_set else state.get("selected")
         safe_profile = chat.limited_profile(profile)
         with Session(engine, expire_on_commit=False) as db:
-            supplied = []
-            for index, job_id in enumerate(ids[:200], start=1):
-                job, source = visible_job(db, job_id, user)
-                supplied.append({"pick": index, "title": job.title, "company": job.company, "location": job.location})
-            selected = visible_job(db, selection, user)[0] if selection else None
+            requested = {int(value) for value in re.findall(r"(?<![\w₹])\d{1,5}(?![\w])", message)}
+            picks = {index: job_id for index, job_id in enumerate(ids, start=1) if index <= 12 or index in requested}
+            visible = {job_id: (title, company, location) for job_id, title, company, location in db.execute(
+                select(Opportunity.id, Opportunity.title, Opportunity.company, Opportunity.location).join(Source)
+                .where(Opportunity.id.in_(picks.values()), Source.demo.is_(user.demo))
+            )} if picks else {}
+            supplied = [dict(pick=index, title=visible[job_id][0], company=visible[job_id][1], location=visible[job_id][2])
+                        for index, job_id in picks.items() if job_id in visible]
+            try:
+                selected = visible_job(db, selection, user)[0] if selection else None
+            except HTTPException:
+                selected, selection = None, None
             db.commit()
             yield event("progress", label="Understanding your request")
             active = state.get("practice")
+            links_unavailable = False
             if input.confirm or active:
                 decision = ChatIntent(action="ask")
             elif input.focus == "profile":
@@ -171,27 +223,39 @@ and evidence (a short resume excerpt or empty string). Leave unknown fields out.
                 else:
                     decision = ChatIntent(action="ask", question="What is one skill you already know? You can also attach a resume.",
                                           attachment="resume")
-            elif input.focus in {"interview", "skills", "plan"} and selected:
-                decision = ChatIntent(action={"interview":"mock_interview", "skills":"prepare", "plan":"plan"}[input.focus])
+            elif input.focus in {"interview", "interview_sources", "skills", "plan", "resume", "job"} and selected:
+                actions = {"interview": "mock_interview", "interview_sources": "interview", "skills": "prepare",
+                           "plan": "plan", "resume": "resume", "job": "job"}
+                decision = (chat.local_study_plan(message) if input.focus == "plan" else None) or ChatIntent(action=actions[input.focus])
             else:
                 if message.casefold().strip(" .!") in {"stop profile", "skip profile", "stop questions"}:
                     state.pop("profile_flow", None)
                     decision = ChatIntent(action="ask", question="Okay. What kind of job or preparation would you like help with?")
                 else:
-                    decision = chat.intent(key, message, history, safe_profile, state.get("filters", {}), supplied,
-                                       {"title": selected.title, "company": selected.company} if selected else None,
-                                       collecting_profile=bool(state.get("profile_flow")))
+                    decision = local_decision
+                    if not decision:
+                        try:
+                            decision = chat.intent(key, message, history, safe_profile, state.get("filters", {}), supplied,
+                                                   {"title": selected.title, "company": selected.company} if selected else None,
+                                                   collecting_profile=bool(state.get("profile_flow")))
+                        except deepseek.ProviderError:
+                            if chat.JOB_REQUEST.search(message):
+                                decision = ChatIntent(action="ask", question="AI could not read these search details. Try “Find jobs” or open Find jobs to set your filters.")
+                                links_unavailable = True
+                            else:
+                                raise
             if decision.action in {"search", "career"}:
                 state.pop("profile_flow", None)
             state["selected"] = selection
             if decision.references:
-                references = list(dict.fromkeys(ids[i - 1] for i in decision.references if i <= len(ids)))
+                picks = {row["pick"] for row in supplied}
+                references = list(dict.fromkeys(ids[i - 1] for i in decision.references if i in picks))
                 if references:
                     state["selected"] = references[0]
             else:
                 references = [selection] if selection else []
             steps = ["Used your saved profile." if profile.get("degree") or profile.get("skills") else "Checked for saved education and skills."]
-            links = []
+            links = [{"title": "Open Find jobs", "url": "/workspace/opportunities", "kind": "Nexora"}] if links_unavailable else []
             facts = {}
             follow_up = None
             changed = False
@@ -262,12 +326,13 @@ and evidence (a short resume excerpt or empty string). Leave unknown fields out.
                         row.questions = [*row.questions, {"prompt": turn.question, "concepts": []}]
                         follow_up += "\n\n" + turn.question
             elif decision.action == "search":
-                filters = {} if decision.reset_search else dict(state.get("filters", {}))
-                for name, value in decision.filters.model_dump(exclude_unset=True).items():
-                    if value is None:
-                        filters.pop(name, None)
-                    else:
-                        filters[name] = value
+                context = ""
+                if len(history) >= 2 and state.get("search_question"):
+                    context = history[-2]["content"]
+                stretch = input.focus == "stretch"
+                filters, corrected = chat.search_filters(message, decision, state.get("filters", {}), context=context, fresh=stretch)
+                if stretch and (job_type := sources.job_type(selected.employment, selected.title)) in {"Internship", "Full-time", "Part-time", "Contract", "Temporary"}:
+                    filters["employment"] = job_type
                 state.update(filters=filters, selected=None)
                 if not user.demo:
                     yield event("progress", label="Checking when job sources were last updated")
@@ -281,29 +346,39 @@ and evidence (a short resume excerpt or empty string). Leave unknown fields out.
                             steps.extend("Could not refresh " + row["source"] + ". Showing the last available listings."
                                          if row["error"] else "Refreshed " + row["source"] + "." for row in facts["refresh"])
                 yield event("progress", label="Searching listings and checking listed requirements")
-                stretch = input.focus == "stretch"
-                if stretch:
-                    if selected.employment in {"Internship", "Full-time", "Part-time", "Contract", "Temporary"}:
-                        filters["employment"] = selected.employment
-                    state["filters"] = filters
-                matched, duplicates, closed = chat.catalogue(db, filters, profile, demo=user.demo, stretch_from=selected if stretch else None)
+                result = chat.catalogue(db, filters, profile, demo=user.demo, stretch_from=selected if stretch else None)
+                labels = chat.filter_labels(filters)
+                matched = result.matches
+                count = len(matched)
+                boards = list(db.scalars(select(Source).where(Source.demo.is_(user.demo))))
+                state["results"] = [row[0].id for row in matched]
+                state["search_summary"] = {"checked": result.checked, "active_filters": labels}
+                changed = True
+                links = [{"title": row.label, "url": row.url, "kind": "Employer feed"} for row in boards if row.url]
+                steps.append(f"Checked {result.checked:,} listings across {len(boards)} {'demo' if user.demo else 'employer'} sources.")
+                steps.append("Filters used · " + (" | ".join(labels) if labels else "None"))
+                steps.append(f"Search time · {now().replace(tzinfo=timezone.utc).astimezone(ZoneInfo('Asia/Kolkata')).strftime('%d %b %Y %H:%M IST')}")
+                unknown = sum(row[0].link_status != "confirmed" for row in matched)
+                steps.append(f"{unknown:,} matching listings have no confirmed application-page check.")
+                steps.extend(f"{board.label} was unavailable at the last refresh. Used saved data if available." for board in boards if board.error)
+                if result.closed or result.duplicates:
+                    steps.append(f"Skipped {result.closed} listings past their deadline and {result.duplicates} duplicate URLs.")
+                steps.append("Used saved skills and requirements to rank results. A listing may still need an eligibility or link check.")
                 if stretch:
                     steps.append("Looked for related jobs with skill gaps and no known eligibility conflict.")
-                state["results"] = [row[0].id for row in matched]
-                changed = True
-                boards = list(db.scalars(select(Source).where(Source.demo.is_(user.demo))))
-                links = [{"title": row.label, "url": row.url, "kind": "Employer feed"} for row in boards if row.url]
-                steps.append(f"Searched {len(boards)} {'demo' if user.demo else 'employer'} sources. Found {len(matched)} matching records.")
-                steps.append(f"Region: {filters.get('location') or 'Worldwide across supported boards'}. Search time: {now().replace(tzinfo=timezone.utc).astimezone(ZoneInfo('Asia/Kolkata')).strftime('%d %b %Y %H:%M IST')}.")
-                unknown = sum(row[0].link_status != "confirmed" for row in matched)
-                steps.append(f"{unknown} matching links have no confirmed page check in Nexora.")
-                steps.extend(f"{board.label} was unavailable at the last refresh. Used saved data if available." for board in boards if board.error)
-                steps.append(f"Skipped {closed} listings with passed deadlines and {duplicates} duplicate URLs among the records checked.")
-                steps.append("Compared the job requirements with the saved profile. A board check confirms the listing was in the feed at that time.")
-                facts.update(filters=filters, stretch=stretch, total=len(matched), jobs=[chat.describe_job(*row[:3]) for row in matched[:5]],
-                             note="Strict filters for graduation year, monthly INR pay or no prior experience skip jobs missing that fact. Explain this when results are few. Demo records are synthetic.")
-                facts["jobs"] = [{**job, "description": job["description"][:500]} for job in facts["jobs"]]
-                db.commit()
+                lead = "Got it. I left out internships. " if corrected and filters.get("exclude_internships") else ""
+                follow_up = lead + (
+                    f"I found {count:,} {'listing' if count == 1 else 'listings'} {'with these filters' if labels else 'across the available boards'}. "
+                    "Open a job to check its requirements, or tell me a role or city to narrow the list."
+                    if count else "I found no listings with these filters. Try a different city or ask me to clear the filters."
+                    if labels else "No listings are available right now. Check the employer feeds in Find jobs."
+                )
+                if filters.get("exclude_internships") and result.unknown_type:
+                    follow_up += f"\n\n{result.unknown_type:,} of these listings do not state a job type."
+                if not count and result.untyped_filtered:
+                    follow_up = (f"I found no listings labelled {filters['employment']} with these filters. "
+                                 f"{result.untyped_filtered:,} listings fit the other filters but leave the job type blank. "
+                                 "Say “Any job type” to include them.")
             elif decision.action == "career":
                 facts["careers"] = career.recommend(profile, decision.career_interests)[:6]
                 steps.append("Compared your stated interests and saved skills with career paths.")
@@ -405,39 +480,43 @@ and evidence (a short resume excerpt or empty string). Leave unknown fields out.
                         write_application(primary.id, ApplicationInput(**{field: decision.reminder_date}), db, user, commit=False)
                         follow_up = f"Set an {decision.reminder_type} reminder for {decision.reminder_date.strftime('%d %b %Y')} IST. It will appear in Reminders when due."
                 elif decision.action == "interview":
-                    company = primary.company if primary else decision.company
-                    role = primary.title if primary else decision.role
+                    company = decision.company or (primary.company if primary else None)
+                    role = decision.role or (primary.title if primary and company.casefold() == primary.company.casefold() else None)
                     if not company or not role:
                         follow_up = "Which company and role are you preparing for?"
                     else:
                         yield event("progress", label="Checking public interview sources")
                         reports, limitation = public_research.reddit_reports(settings, company, role)
+                        official, official_notes = public_research.official_interview_material(company, role)
                         facts.update(company=company, role=role, candidate_reports=reports, source_limit=limitation,
-                                     note="If candidate reports is empty, explicitly say there were no verified reports in this search and offer AI-generated practice. Posted questions may change.")
-                        links.extend({**row, "date": datetime.fromtimestamp(row["date"], timezone.utc).date().isoformat() if row["date"] else None}
-                                     for row in reports)
-                        if not primary and company in CAREERS_PAGES:
-                            links.append({"title": company + " careers", "url": CAREERS_PAGES[company], "kind": "Official company information"})
-                        if official := INTERVIEW_GUIDES.get(company.casefold()):
-                            links.append({"title": company + " interview guide", "url": official, "kind": "Official company information"})
-                            facts["official_guide"] = "A link to the employer's interview guide is available. Its contents were not fetched during this chat."
+                                     official_material=official_notes)
+                        for row in reports:
+                            links.append({**row, "date": datetime.fromtimestamp(row["date"], timezone.utc).date().isoformat() if row["date"] else None})
+                        links.extend(official)
                         steps.append(f"Found {len(reports)} candidate-reported discussions." + (" " + limitation if limitation else ""))
+                        if not reports:
+                            parts = ["I found no candidate-reported questions I could verify for this role."]
+                            if official_notes:
+                                parts.append("Official material\n" + "\n".join(official_notes))
+                            parts.append("Practice questions\n" + "\n".join(f"• {question}" for question in practice.practice_questions(role)))
+                            follow_up = "\n\n".join(parts)
                 elif decision.action == "plan":
-                    role = decision.career_id if decision.career_id in career.CATALOG else profile.get("target")
-                    role = role if role in career.CATALOG else career.recommend(profile, [primary.title] if primary else [])[0]["id"]
+                    role = decision.career_id if decision.career_id in career.CATALOG else career.role_for_job(message)
+                    target = profile.get("target")
+                    role = (role or (career.role_for_job(primary.title) if primary else None)
+                            or (target if target in career.CATALOG else career.recommend(profile, [])[0]["id"]))
                     days = decision.days or 28
                     plan = create_plan(PlanInput(role=role, opportunity_id=primary.id if primary else None, days=days,
                                                  minutes=decision.minutes or 30, style=decision.study_style or "hands-on"),
                                        db, user, commit=False, difficulty=decision.difficulty)
-                    follow_up = f"I saved a {days}-day study plan. Your first steps:\n" + "\n".join(
-                        f"• Week {task['week']}. {task['title']}" for task in plan["tasks"][:4]
+                    follow_up = f"I saved your {days}-day study plan at {plan['minutes']} minutes per study day.\n\nFirst steps\n" + "\n".join(
+                        f"• Week {task['week']} · {task['title']}" for task in plan["tasks"][:4]
                     )
                     steps.append(f"Saved a {days}-day plan with activities, a skill checkpoint and progress tracking.")
                     links.append({"title": "Open this study plan", "url": "/workspace/roadmap?plan=" + plan["id"], "kind": "Nexora"})
                 elif decision.action == "resume":
-                    docs = list(db.scalars(select(Resume).where(Resume.user_id == user.id, Resume.status == "confirmed").order_by(Resume.version.desc()).limit(1)))
-                    facts["confirmed_resume"] = chat.limited_profile(docs[0].extracted) if docs else {}
-                    steps.append("Checked the latest confirmed resume and saved profile for supporting details.")
+                    facts["note"] = "Use the confirmed student profile, which includes resume details the student chose to save."
+                    steps.append("Read the student’s confirmed resume and profile details.")
                 elif decision.action in {"prepare", "project", "apply", "job"} and primary:
                     match = facts["jobs"][0]["match"]
                     facts["practice"] = [{"skill": row["skill"], "activity": career.EXERCISES.get(row["skill"], "Build and test a small project using this skill.")}
@@ -458,41 +537,51 @@ and evidence (a short resume excerpt or empty string). Leave unknown fields out.
                     if not answer.strip():
                         raise deepseek.ProviderError("DeepSeek returned an empty reply. Please try again.")
                 except deepseek.ProviderError as exc:
-                    if not changed or exc.status in {402, 422}:
+                    if decision.action == "interview" and (facts.get("candidate_reports") or facts.get("official_material")):
+                        answer = "I found public interview material. Open the sources below to read it. AI could not finish the summary."
+                    else:
                         raise
-                    answer = (f"The search returned {facts['total']} listings. "
-                              "DeepSeek could not finish the written reply. You can still browse the listings and see what was checked.")
+                    yield event("progress", label="Saving the available results")
+            if decision.action == "ask" and chat.JOB_REQUEST.search(message) and not links_unavailable:
+                state["search_question"] = True
+            else:
+                state.pop("search_question", None)
             metadata = {"checks": steps, "sources": [{k: row[k] for k in ("title", "url", "kind", "date") if k in row}
-                                                     for row in links], "assumptions": decision.assumptions, "attachment": decision.attachment}
+                                                     for row in links], "assumptions": [] if changed else decision.assumptions, "attachment": decision.attachment}
+            if changed:
+                metadata["search"] = {**state["search_summary"], "matched": len(state["results"])}
             state["messages"] = [*history, {"role": "user", "content": message},
                                   {"role": "assistant", "content": answer, **metadata}][-100:]
-            revision = state.pop("_revision")
-            updated = db.execute(update(ChatWorkspace).where(ChatWorkspace.user_id == user.id,
-                                ChatWorkspace.revision == revision).values(state=state, revision=revision + 1))
+            values = {"state": state, "revision": revision + 1, "updated_at": now()}
+            if not history:
+                values["title"] = " ".join(message.split())[:80].strip() or "New chat"
+            updated = db.execute(update(ChatThread).where(ChatThread.id == thread_id, ChatThread.user_id == user.id,
+                                 ChatThread.revision == revision).values(**values))
             if not updated.rowcount:
-                raise deepseek.ProviderError("Another message finished first. Reload chat and retry.", 409)
+                raise deepseek.ProviderError("This chat changed while I was replying. Reopen it to see the latest messages.", 409)
             db.commit()
-            yield event("done", messages=state["messages"], searched="results" in state,
+            yield event("done", id=thread_id, messages=state["messages"], searched="results" in state,
                         results=page(state, db, user, profile) if changed else None,
                         selected=state.get("selected"), filters=state.get("filters", {}), pending=state.get("pending"))
 
     @api.post("/api/chat")
-    def send_chat(input: ChatInput, db=Db, user=Student):
+    def send_chat(input: ChatInput, thread: str | None = None, db=Db, user=Student):
         if input.confirm and not input.confirmation_id:
             raise HTTPException(422, "Confirm a specific change from the chat card.")
-        key = None if input.confirm else key_for(user)
+        row = current_thread(db, user, thread)
+        state = dict(row.state) if row else {}
+        local_decision = None
+        if not input.focus and not input.confirm and not state.get("practice"):
+            local_decision = chat.local_search(input.message, state.get("filters", {})) or chat.local_study_plan(input.message)
+        plan_button = input.focus == "plan" and input.job_id and not state.get("practice")
+        key = None if input.confirm or local_decision or plan_button else key_for(user)
         if input.job_id:
             visible_job(db, input.job_id, user)
-        row = db.get(ChatWorkspace, user.id)
         if row is None:
-            row = ChatWorkspace(user_id=user.id, state={})
+            row = ChatThread(user_id=user.id)
             db.add(row)
-            try:
-                db.commit()
-            except IntegrityError:
-                db.rollback()
-                row = db.get(ChatWorkspace, user.id)
-        state = {**row.state, "_revision": row.revision}
+            db.commit()
+        thread_id, revision, state = row.id, row.revision, dict(row.state)
         record = profile_of(db, user)
         profile = dict(record.data) if record.onboarding_done else {"assessed_skills": record.data.get("assessed_skills", [])}
         db.expunge(user)
@@ -501,11 +590,14 @@ and evidence (a short resume excerpt or empty string). Leave unknown fields out.
         def events():
             yield event("progress", label="Reading your profile")
             try:
-                yield from process(input, key, user, state, profile)
+                yield from process(input, key, user, thread_id, revision, state, profile, local_decision)
             except deepseek.ProviderError as exc:
                 yield event("error", detail=str(exc), status=exc.status)
             except HTTPException as exc:
                 yield event("error", detail=str(exc.detail), status=exc.status_code)
+            except Exception as exc:
+                logger.error("Chat request failed (%s)", type(exc).__name__)
+                yield event("error", detail="Nexora could not finish this request. Your chat is still here. Try again.", status=500)
 
         return StreamingResponse(events(), media_type="application/x-ndjson",
                                  headers={"X-Accel-Buffering": "no", "Cache-Control": "no-store"})

@@ -35,9 +35,21 @@ EMPLOYMENT_LABELS = {
 
 
 def employment_label(value):
-    cleaned = value.strip()
+    cleaned = (value or "").strip()
     key = re.sub(r"[\s_-]+", "", cleaned.casefold())
+    if key.startswith("fulltime") or key == "permanent":
+        return "Full-time"
+    if re.search(r"\bintern(?:ship)?\b|\bco[ -]?op\b", cleaned, re.I):
+        return "Internship"
+    if key in {"fixedterm", "shortterm"}:
+        return "Temporary"
     return EMPLOYMENT_LABELS.get(key, cleaned[:50] or None)
+
+
+def job_type(value, title):
+    return employment_label(value) or (
+        "Internship" if re.search(r"\bintern(?:ship)?\b|\bco[ -]?op\b", title, re.I) else None
+    )
 
 
 def workplace_label(value):
@@ -217,8 +229,7 @@ def map_posting(job):
             if value is not None and re.fullmatch(r"\d{1,2}(?:\.\d)?", str(value)):
                 requirements["experience_years"] = float(value)
 
-    if not employment and re.search(r"\bintern(?:ship)?\b", title, re.I):
-        employment = "Internship"
+    employment = job_type(employment, title)
     workplace = workplace or workplace_label(location)
     departments = job.get("departments") or []
     category = next((str(d["name"])[:100] for d in departments if isinstance(d, dict) and d.get("name")), None)
@@ -292,8 +303,7 @@ def map_extra(provider, job):
         raise ValueError("Job record lacks its required source fields.")
     location = clipped("; ".join(dict.fromkeys(item for item in locations if isinstance(item, str) and item)), 230)
     employment = employment_label(employment) if isinstance(employment, str) else None
-    if not employment and re.search(r"\bintern(?:ship)?\b", title, re.I):
-        employment = "Internship"
+    employment = job_type(employment, title)
     workplace = workplace_label(job.get("workplaceType"))
     if not workplace and job.get("isRemote") is True:
         workplace = "Remote"

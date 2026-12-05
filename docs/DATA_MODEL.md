@@ -16,6 +16,7 @@ SQLAlchemy defines the canonical schema in `app/db/models.py`. The default datab
 | Application · `applications` | Opportunity, stage, notes, checklist, follow-up and assessment dates, and persisted acknowledgement of the current reminder. Saved opportunities are applications at the Saved stage. | UUID primary key, indexed user and opportunity FKs. Unique user plus opportunity. |
 | ApplicationEvent · `application_events` | Stage and change timestamp. | UUID primary key, indexed application FK. |
 | Interview · `interviews` | Practice topic, questions, submitted text answers and feedback. | UUID primary key, indexed user FK. |
+| ChatThread · `chat_threads` | Title, transcript and job-search context, selected job, pending changes and an update revision. | UUID primary key, indexed owner. Migration 0006 preserved the old chat as a separate thread. |
 | Audit · `audit` | Action, structured metadata and timestamp for major account, resume, roadmap, matching and coaching events. | UUID primary key, indexed user FK. |
 
 Private rows cascade on account deletion. Application events and roadmap tasks cascade through their parents. Opportunities reference their source, and application and assessment rows reference their opportunity. Source refreshes update status rather than removing historical opportunities. In-app reminders derive from the application’s dates and optionally the opportunity deadline. Career recommendations derive from the confirmed profile and the local role catalogue.

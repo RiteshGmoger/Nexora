@@ -1,10 +1,12 @@
-import { ArrowDown, ArrowRight, ArrowUp, ArrowUpRight, Bookmark, BriefcaseBusiness, Check, ChevronLeft, FileUp, KeyRound, Paperclip, Plus, Target, Mic, CalendarCheck, MessageCircle, MoreHorizontal, Settings2, Square } from 'lucide-react'
+import { ArrowDown, ArrowRight, ArrowUp, ArrowUpRight, Bookmark, BriefcaseBusiness, Check, ChevronLeft, ChevronDown, FileUp, KeyRound, Paperclip, Plus, Target, Mic, MessageCircle, MoreHorizontal, Settings2, Square, SquarePen, Trash2, X, PanelRightOpen, List } from 'lucide-react'
 import { Dialog } from '@base-ui/react/dialog'
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
-import { api, ChatError, errorText, humanDate, send, streamChat, useAction, useData, type ChatConnection, type ChatJob, type ChatMessage, type ChatPending, type Job, type ChatResults, type ChatSession, type Focus, type ProfileRecord, type Resume } from '@/api'
+import { api, chatQuery, ChatError, errorText, humanDate, send, streamChat, useAction, useData, type ChatConnection, type ChatJob, type ChatMessage, type ChatPending, type Job, type ChatResults, type ChatSession, type ChatThread, type Focus, type ProfileRecord, type Resume } from '@/api'
 import { useAccount } from './workspace'
 import { ChatDocument } from './chat-document'
+import { StudentSetup } from './student-setup'
+import { DropdownMenu, MenuAction, MenuLink } from './ui/dropdown-menu'
 import { ActionLink, Brand, Busy, Feedback, MatchView } from './shared'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
@@ -12,20 +14,17 @@ import { Input } from './ui/input'
 const prompts = [
   {title:'Find an internship', sample:'Find software engineering internships in Bengaluru.', icon:BriefcaseBusiness},
   {title:'Explore careers', sample:'I don’t know which career to choose. Help me explore.', icon:MessageCircle},
-  {title:'Tell you about me', sample:'Help me set up my profile. Ask me one question at a time.', icon:FileUp, focus:'profile' as const},
   {title:'Practise an interview', sample:'Start a mock interview for a software internship.', icon:Mic},
 ]
-const links = [
-  ['Find jobs', '/workspace/opportunities'], ['My applications', '/workspace/applications'],
-  ['My preparation plan', '/workspace/roadmap'], ['Practise interviews', '/workspace/interview'],
-  ['Saved profile and files', '/workspace/profile'], ['Settings', '/workspace/settings'],
-]
-
-export function StudentTools() {
-  return <details className="student-tools">
-    <summary aria-label="Student tools"><MoreHorizontal size={20}/><span>Tools</span></summary>
-    <nav aria-label="Student tools">{links.map(([label,path])=><Link key={path} to={path}>{label}<ArrowRight size={13}/></Link>)}</nav>
-  </details>
+export function StudentTools({onSignOut,busy}:{onSignOut:()=>void;busy:boolean}) {
+  return <DropdownMenu trigger={<Button variant="ghost" size="sm" aria-label="Account and tools"><MoreHorizontal size={20}/></Button>}>
+    <MenuLink to="/workspace/profile">My profile and files</MenuLink>
+    <MenuLink to="/workspace/overview">Overview</MenuLink>
+    <MenuLink to="/workspace/career">Explore careers</MenuLink>
+    <MenuLink to="/workspace/gaps">Check my skills</MenuLink>
+    <MenuLink to="/workspace/settings">Settings</MenuLink>
+    <MenuAction onClick={onSignOut} disabled={busy}>Sign out</MenuAction>
+  </DropdownMenu>
 }
 
 export function GuestChat() {
@@ -40,7 +39,7 @@ export function GuestChat() {
 }
 
 function Welcome({name}:{name?:string}) {
-  return <div className="chat-welcome"><span className="chat-welcome-icon"><MessageCircle size={24}/></span><h1>{name?'Hi '+name+'. How can I help?':'Your next step starts here.'}</h1><p>Find jobs and internships, explore careers, or get help preparing for an interview.</p></div>
+  return <div className="chat-welcome"><span className="chat-welcome-icon" aria-hidden="true"><MessageCircle size={25}/></span><h1>{name?'Hi '+name+'. How can I help?':'Your next step starts here.'}</h1><p>Find jobs and internships, explore careers, or get help preparing for an interview.</p></div>
 }
 
 export function DeepSeekSettings({connection,onChange,initialOpen=false}:{connection:ChatConnection|null;onChange:(value:ChatConnection)=>void;initialOpen?:boolean}) {
@@ -52,7 +51,7 @@ export function DeepSeekSettings({connection,onChange,initialOpen=false}:{connec
   const connected=!!connection?.connected
   if (connected&&!editing) return <div className="ai-connected"><span title={(connection?.provider==='agentrouter'?'AgentRouter':'DeepSeek')+' · '+connection?.model}><i/> AI Connected</span><Button variant="ghost" size="icon" aria-label="Change AI key" title="Change AI key" onClick={()=>{setProvider(connection?.provider||"deepseek");setRoute(connection?.route??"claude");setModel(connection?.provider==="agentrouter"?connection.model:"");setEditing(true)}}><Settings2 size={17}/></Button></div>
   return <section className="ai-setup" aria-label="DeepSeek connection">
-    <div className="ai-copy"><span className="setup-icon"><KeyRound size={19}/></span><div><h2>{connected?'Change AI key':'Connect your AI'}</h2><p>{connected?'Enter a new key or disconnect this account.':'Connect your key to send messages. You can attach files from the message box.'}</p></div></div>
+    <div className="ai-copy"><span className="setup-icon"><KeyRound size={19}/></span><div><h2>{connected?'Change AI key':'Connect your AI'}</h2><p>{connected?'Enter a new key or disconnect this account.':'Enter your API key to connect.'}</p></div></div>
     <form onSubmit={(event:FormEvent<HTMLFormElement>)=>{
       event.preventDefault()
       const form=event.currentTarget
@@ -84,41 +83,45 @@ export function DeepSeekSettings({connection,onChange,initialOpen=false}:{connec
 }
 
 function Reply({message,onAttach}:{message:ChatMessage;onAttach?:(kind:"resume"|"certificate")=>void}) {
+  const sources=(message.sources??[]).filter(source=>source.url.startsWith('https://')||/^\/workspace\//.test(source.url))
   return <article className={'chat-message '+message.role}><div className="chat-speaker">{message.role==='assistant'?<><MessageCircle size={16}/> Nexora</>:<>You</>}</div>
+    {message.search&&<div className="chat-search-flow" aria-label={`${message.search.checked} listings checked and ${message.search.matched} matches`}>
+      <span><strong>{message.search.checked.toLocaleString('en-IN')}</strong> checked</span><ArrowRight size={15} aria-hidden="true"/>
+      <span><strong>{message.search.matched.toLocaleString('en-IN')}</strong> matched</span>
+    </div>}
     <p>{message.content}</p>
     {message.attachment&&onAttach&&<Button variant="outline" type="button" className="reply-attachment" onClick={()=>onAttach(message.attachment!)}><Paperclip size={15}/>Attach {message.attachment}</Button>}
-    {!!(message.checks?.length||message.assumptions?.length||message.sources?.length)&&<details className="chat-checks">
+    {sources.filter(source=>source.kind!=='Employer feed').map(source=><div className="chat-source reply-source" key={source.url}>
+      {source.url.startsWith('/')?<Link to={source.url}>{source.title} <ArrowRight size={14}/></Link>:
+        <a href={source.url} target="_blank" rel="noreferrer">{source.title} <ArrowUpRight size={14}/></a>}
+      {source.kind!=='Nexora'&&<small>{source.kind}{source.date?' · '+humanDate(source.date):''}</small>}
+    </div>)}
+    {!!(message.checks?.length||message.assumptions?.length||sources.some(source=>source.kind==='Employer feed'))&&<details className="chat-checks">
       <summary>What I checked</summary>
       {(message.checks??[]).map(item=><div key={item}>{item}</div>)}
       {(message.assumptions??[]).map(item=><div key={item}>Assumed {item}</div>)}
-      {(message.sources??[]).filter(source=>source.url.startsWith('https://')||/^\/workspace\//.test(source.url)).map(source=>
-        <div className="chat-source" key={source.url}><a href={source.url} target={source.url.startsWith('https:')?'_blank':undefined}
-          rel="noreferrer">{source.title} <ArrowUpRight size={13}/></a><small>{source.kind}{source.date?' · '+humanDate(source.date):''}</small></div>)}
+      {sources.filter(source=>source.kind==='Employer feed').map(source=><div className="chat-source" key={source.url}><a href={source.url} target="_blank" rel="noreferrer">{source.title} <ArrowUpRight size={13}/></a></div>)}
     </details>}
   </article>
 }
 
-function JobActions({card,onSave,onAsk}:{card:ChatJob;onSave:()=>void;onAsk:()=>void}) {
+function JobActions({card,onSave}:{card:ChatJob;onSave:()=>void}) {
   const {job}=card
   const apply=job.apply_url||job.url
   return <div className="job-chat-actions">
     <Button size="sm" variant="outline" onClick={onSave} disabled={card.saved}>{card.saved?<Check size={15}/>:<Bookmark size={15}/>} {card.saved?'Saved':'Save job'}</Button>
-    <Button size="sm" variant="outline" onClick={onAsk}><MessageCircle size={15}/> Ask AI</Button>
     {apply&&job.status==='active'&&<Button size="sm" render={<a href={apply} target="_blank" rel="noreferrer">Apply on company website <ArrowUpRight size={15}/></a>}/>}
   </div>
 }
 
-function JobSummary({card}:{card:ChatJob}) {
+function JobSummary({card,full=false}:{card:ChatJob;full?:boolean}) {
   const {job,match}=card
-  const required=job.requirements.required?.length?job.requirements.required.join(', '):'Not listed'
-  return <><dl className="chat-job-facts">
-    <div><dt>Graduation year</dt><dd>{job.requirements.years?.join(', ')||'Not listed'}</dd></div>
-    <div><dt>Salary or stipend</dt><dd>{job.salary||'Not listed'}</dd></div>
-    <div><dt>Apply by</dt><dd>{job.deadline?humanDate(job.deadline):'Not listed'}</dd></div>
-    <div><dt>Required skills</dt><dd>{required}</dd></div>
-  </dl>
+  const facts=[['Graduation year',job.requirements.years?.join(', ')],['Salary or stipend',job.salary],
+    ['Apply by',job.deadline?humanDate(job.deadline):null],['Required skills',job.requirements.required?.join(', ')]]
+    .filter(([,value])=>full||value)
+  return <>{facts.length>0&&<dl className="chat-job-facts">{facts.map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value||'Not listed'}</dd></div>)}</dl>}
   <p className="chat-job-match"><strong>{match.eligibility==='Requirements unmet'?'Some listed requirements are unmet':match.eligibility==='Needs verification'?'Eligibility needs a closer look':match.eligibility}</strong>
-    {match.reasons[0]&&<> · {match.reasons[0]}</>}</p>
+    {full&&match.reasons[0]&&<> · {match.reasons[0]}</>}</p>
   <p className="chat-job-source">{job.demo?'Demo listing':job.source} · {job.verified_at?'Feed checked '+humanDate(job.verified_at):'Check date unavailable'}</p></>
 }
 
@@ -128,7 +131,7 @@ function JobDetails({card,onClose,onSave,onAsk,onChecked}:{card:ChatJob;onClose:
   return <div className="chat-job-details">
     <Button variant="ghost" onClick={onClose}><ChevronLeft size={16}/> Back to jobs</Button>
     <header><h2>{job.title}</h2><p>{job.company} · {job.location||'Location not listed'}</p></header>
-    <JobSummary card={card}/>
+    <JobSummary card={card} full/>
     {!job.demo&&(job.apply_url||job.url)&&<div className="actions">
       <Button variant="outline" disabled={check.busy} onClick={()=>void check.run(async()=>onChecked(await send<Job>('/jobs/'+job.id+'/check-link','POST')))}>
         <Busy busy={check.busy}>Check application link</Busy>
@@ -136,17 +139,20 @@ function JobDetails({card,onClose,onSave,onAsk,onChecked}:{card:ChatJob;onClose:
       <small>{job.link_status==='confirmed'?'Application page confirmed':job.link_status==='not_found'?'Page returned not found':job.link_checked_at?'Page could not be verified':'Application page not checked'}{job.link_checked_at?' · '+humanDate(job.link_checked_at):''}</small>
       <Feedback error={check.error}/>
     </div>}
-    <JobActions card={card} onSave={onSave} onAsk={()=>onAsk()}/>
+    <JobActions card={card} onSave={onSave}/>
     <section><h3>Can I apply?</h3><MatchView value={match} sectioned/></section>
     <section><h3>Get ready for this job</h3>
       {match.evidence.some(item=>item.state!=='Demonstrated'&&item.requirement==='required')?<p>Start with the required skills missing from your profile or needing a stronger example. Add a project that shows how you used each skill.</p>:<p>Read the full listing and prepare a clear example of relevant work.</p>}
-      <div className="actions">
-      <Button variant="outline" onClick={()=>onAsk('Which skills should I learn for this job?', 'skills')}><Target size={15}/> Skills to learn</Button>
-      <Button variant="outline" onClick={()=>onAsk('Make a study plan for this job.', 'plan')}><CalendarCheck size={15}/> Make a study plan</Button>
-      <Button variant="outline" onClick={()=>onAsk('Start a mock interview for this job.', 'interview')}><Mic size={15}/> Start mock interview</Button>
-      <Button variant="outline" onClick={()=>onAsk('Find stretch jobs I could work towards.', 'stretch')}><ArrowUpRight size={15}/> Find stretch jobs</Button>
-      <Button variant="ghost" onClick={()=>onAsk('Find public interview experiences for this job and help me practise.')}>Find interview experiences</Button>
-    </div></section>
+      <DropdownMenu align="start" trigger={<Button variant="outline"><MessageCircle size={15}/> Ask Nexora <ChevronDown size={15}/></Button>}>
+        <MenuAction onClick={()=>onAsk('Am I eligible for this job?', 'job')}>Can I apply?</MenuAction>
+        <MenuAction onClick={()=>onAsk('Which skills should I learn for this job?', 'skills')}>Skills to learn</MenuAction>
+        <MenuAction onClick={()=>onAsk('Make a study plan for this job.', 'plan')}>Make a study plan</MenuAction>
+        <MenuAction onClick={()=>onAsk('Improve my resume for this job.', 'resume')}>Improve my resume</MenuAction>
+        <MenuAction onClick={()=>onAsk('Start a mock interview for this job.', 'interview')}>Start mock interview</MenuAction>
+        <MenuAction onClick={()=>onAsk('Find public interview experiences for this job and help me practise.', 'interview_sources')}>Find interview experiences</MenuAction>
+        <MenuAction onClick={()=>onAsk('Find stretch jobs I could work towards.', 'stretch')}>Find jobs to work toward</MenuAction>
+      </DropdownMenu>
+    </section>
     <section><h3>About the role</h3><p className="job-description">{job.description||'No description was provided.'}</p></section>
     <div className="actions">{card.careers_url&&<Button variant="outline" render={<a href={card.careers_url} target="_blank" rel="noreferrer">Company careers page <ArrowUpRight size={15}/></a>}/>}
       {job.url&&job.apply_url&&job.url!==job.apply_url&&<Button variant="outline" render={<a href={job.url} target="_blank" rel="noreferrer">Original job listing <ArrowUpRight size={15}/></a>}/>}
@@ -158,12 +164,75 @@ export function CareerChat() {
   const {user}=useAccount()
   const navigate=useNavigate()
   const location=useLocation()
+  const thread=new URLSearchParams(location.search).get('thread')
   const account=useData<ChatConnection>('/chat/connection')
   const profile=useData<ProfileRecord>('/profile')
-  const initial=useData<ChatSession>('/chat')
+  const threads=useData<ChatThread[]>('/chat/threads')
+  const [savedProfile,setSavedProfile]=useState<ProfileRecord|null>(null)
   const [connection,setConnection]=useState<ChatConnection|null>(null)
+  const [reset,setReset]=useState(0)
+  const [loadedThread,setLoadedThread]=useState<string|null>(null)
+  const [deleteTarget,setDeleteTarget]=useState<ChatThread|null>(null)
+  const action=useAction()
+  const currentProfile=savedProfile??profile.data
+  const activeConnection=connection??account.data
+  const selectedThread=thread??loadedThread
+  const showSetup=!!currentProfile&&!currentProfile.onboarding_done&&!user.demo
+  function openThread(id:string|null,replace=false) {
+    navigate('/workspace'+chatQuery(id),{replace})
+  }
+  function newThread() {
+    void action.run(async()=>{
+      const row=await send<ChatThread>('/chat/threads','POST')
+      openThread(row.id);threads.reload()
+    })
+  }
+  function removeThread(target:ChatThread) {
+    void action.run(async()=>{
+      await send('/chat/threads/'+target.id,'DELETE')
+      if(target.id===selectedThread){
+        setLoadedThread(null)
+        openThread(threads.data?.find(row=>row.id!==target.id)?.id??null,true)
+        setReset(value=>value+1)
+      }
+      setDeleteTarget(null);threads.reload()
+    })
+  }
+  const failure=account.error||profile.error
+  if(failure)return <main className="setup-page"><Feedback error={failure}/><Button variant="outline" onClick={()=>{account.reload();profile.reload()}}>Try again</Button></main>
+  if(!currentProfile||(!activeConnection&&account.loading))return <div className="setup-page" role="status">Loading your account…</div>
+  if(showSetup)return <StudentSetup connection={activeConnection} onConnection={setConnection} profile={currentProfile} onSaved={setSavedProfile}/>
+  return <>
+    <ChatConversation key={(thread??'recent')+':'+reset} thread={thread} connection={activeConnection} onConnection={setConnection} onSaved={value=>{setSavedProfile(value);profile.reload()}} profile={currentProfile}
+      onThreadLoaded={setLoadedThread} onReply={()=>threads.reload()} controls={<div className="thread-controls">
+        <Button variant="ghost" size="sm" onClick={newThread} disabled={action.busy}><SquarePen size={17}/> New chat</Button>
+        <DropdownMenu align="start" trigger={<Button variant="ghost" size="sm" aria-label="Chat history"><List size={17}/> History <ChevronDown size={14}/></Button>}>
+          {threads.error?<MenuAction onClick={threads.reload}>Reload chat history</MenuAction>:
+            threads.data?.length?threads.data.map(row=><MenuAction key={row.id} onClick={()=>openThread(row.id)}>{row.id===selectedThread&&<Check size={15}/>}<span className="thread-name">{row.title}</span></MenuAction>):
+              <MenuAction disabled onClick={()=>{}}>{threads.loading?'Loading chats…':'No chats yet'}</MenuAction>}
+          {selectedThread&&<MenuAction danger onClick={()=>setDeleteTarget(threads.data?.find(row=>row.id===selectedThread)??{id:selectedThread,title:'This chat',updated_at:''})}><Trash2 size={15}/> Delete chat</MenuAction>}
+        </DropdownMenu>
+      </div>} threadError={action.error} onLatest={()=>openThread(null,true)}/>
+    <Dialog.Root open={!!deleteTarget} onOpenChange={open=>{if(!open&&!action.busy)setDeleteTarget(null)}}>
+      <Dialog.Portal><Dialog.Backdrop className="chat-dialog-backdrop"/><Dialog.Popup className="chat-dialog">
+        <Dialog.Title>Delete chat?</Dialog.Title>
+        <Dialog.Description>This will permanently delete “{deleteTarget?.title}”.</Dialog.Description>
+        <Feedback error={action.error}/>
+        <div className="actions"><Dialog.Close render={<Button variant="outline" disabled={action.busy}>Cancel</Button>}/><Button variant="destructive" disabled={action.busy} onClick={()=>{if(deleteTarget)removeThread(deleteTarget)}}>Delete chat</Button></div>
+      </Dialog.Popup></Dialog.Portal>
+    </Dialog.Root>
+  </>
+}
+
+function ChatConversation({thread,connection,onConnection,onSaved,profile,onThreadLoaded,onReply,controls,threadError,onLatest}:{thread:string|null;connection:ChatConnection|null;onConnection:(value:ChatConnection)=>void;onSaved:(value:ProfileRecord)=>void;profile:ProfileRecord;onThreadLoaded:(id:string|null)=>void;onReply:()=>void;controls:ReactNode;threadError:string;onLatest:()=>void}) {
+  const {user}=useAccount()
+  const navigate=useNavigate()
+  const location=useLocation()
+  const initial=useData<ChatSession>('/chat'+chatQuery(thread))
+  const threadId=useRef(thread)
   const [messages,setMessages]=useState<ChatMessage[]>([])
   const [results,setResults]=useState<ChatResults|null>(null)
+  const [showJobs,setShowJobs]=useState(false)
   const [selected,setSelected]=useState<string|null>(null)
   const [detail,setDetail]=useState<ChatJob|null>(null)
   const [pending,setPending]=useState<ChatPending|null>(null)
@@ -186,30 +255,33 @@ export function CareerChat() {
   const fileInput=useRef<HTMLInputElement>(null)
   const composer=useRef<HTMLTextAreaElement>(null)
   const conversation=useRef<HTMLDivElement>(null)
+  const followReply=useRef(true)
   const resultsPanel=useRef<HTMLDivElement>(null)
   const moreJobs=useRef<HTMLDivElement>(null)
   const loadingPage=useRef(false)
-  const error=problem||upload.error||actions.error||account.error||initial.error
-  const activeConnection=connection??account.data
+  const error=problem||upload.error||actions.error||initial.error||threadError
 
   useEffect(()=>{
     if (!initial.data) return
+    threadId.current=initial.data.id
+    onThreadLoaded(initial.data.id)
+    setShowJobs(initial.data.searched)
     setMessages(initial.data.messages);setResults(initial.data.searched?initial.data.results:null);setSelected(initial.data.selected);setPending(initial.data.pending??null)
-  },[initial.data])
+  },[initial.data,onThreadLoaded])
   useEffect(()=>{
     const state=location.state as {draft?:string;jobId?:string;focus?:Focus;reviewId?:string}|null
     if(!initial.data||!state)return
-    if(state.draft){setText(state.draft);setSelected(state.jobId??null);setFocus(state.focus);composer.current?.focus()}
+    if(state.draft){setText(state.draft);setSelected(state.jobId??null);setFocus(state.focus);setShowJobs(false);composer.current?.focus()}
     if(state.reviewId)void api<Resume[]>('/resumes').then(rows=>{
       const row=rows.find(item=>item.id===state.reviewId&&item.status!=='failed')
-      if(row) setDocument(row)
+      if(row) {setDocument(row);setShowJobs(false)}
       else setProblem('This document is unavailable.')
     }).catch(failure=>setProblem(errorText(failure)))
-    navigate('/workspace',{replace:true,state:null})
-  },[initial.data,location.state,navigate])
+    navigate('/workspace'+location.search,{replace:true,state:null})
+  },[initial.data,location.state,location.search,navigate])
   useEffect(()=>{
     const pane=conversation.current
-    if(pane&&pane.scrollHeight-pane.scrollTop-pane.clientHeight < 290) pane.scrollTop=pane.scrollHeight
+    if(pane&&followReply.current) pane.scrollTop=pane.scrollHeight
   },[messages,live,label,mobile,document,localNote])
   useEffect(()=>()=>controller.current?.abort(),[])
 
@@ -220,7 +292,7 @@ export function CareerChat() {
   function uploadDocument(file:File) {
     const kind=fileKind.current
     void upload.run(async()=>{
-      setProblem('');setMobile('chat');setLocalNote('')
+      setProblem('');setMobile('chat');setShowJobs(false);setLocalNote('')
       const form=new FormData();form.append('file',file)
       const row=await api<Resume>('/resumes?kind='+kind,{method:'POST',body:form})
       if(row.status==='failed') throw new Error(row.error||'The document could not be read.')
@@ -229,7 +301,7 @@ export function CareerChat() {
     })
   }
   function ask(card:ChatJob,prompt='',nextFocus?:Focus) {
-    setSelected(card.job.id);setText(prompt);setFocus(nextFocus);setMobile('chat');requestAnimationFrame(()=>composer.current?.focus())
+    setSelected(card.job.id);setText(prompt);setFocus(nextFocus);setMobile('chat');setShowJobs(false);requestAnimationFrame(()=>composer.current?.focus())
   }
   function save(card:ChatJob) {
     void actions.run(async()=>{
@@ -243,7 +315,7 @@ export function CareerChat() {
     if(offset==null||loadingPage.current||actions.busy||busy)return
     loadingPage.current=true
     void actions.run(async()=>{
-      const page=await api<ChatResults>('/chat/jobs?offset='+offset)
+      const page=await api<ChatResults>('/chat/jobs'+chatQuery(threadId.current)+(threadId.current?'&':'?')+'offset='+offset)
       setResults(before=>before?.next===offset?{...page,items:[...before.items,...page.items]}:before)
     }).finally(()=>{loadingPage.current=false})
   }
@@ -251,10 +323,11 @@ export function CareerChat() {
     event?.preventDefault()
     const changeLabel=pending?.kind==='profile'?'profile details':'application change'
     const message=confirm==="approve"?'Confirm '+changeLabel:confirm==="cancel"?'Cancel '+changeLabel:text.trim()
-    if(!message||(!confirm&&(!activeConnection?.connected||keyFailed||document))||controller.current||!initial.data)return
+    if(!message||(!confirm&&(document||upload.busy))||controller.current||!initial.data)return
     const request=new AbortController()
     controller.current=request
     setBusy(true);if(!confirm)setText('');setLocalNote('');setProblem('');setLive('');setLabel('Sending your message');setMobile('chat')
+    followReply.current=true
     setMessages(previous=>[...previous,{role:'user',content:message}])
     requestAnimationFrame(()=>conversation.current?.scrollTo({top:conversation.current.scrollHeight}))
     try {
@@ -262,22 +335,23 @@ export function CareerChat() {
         if(item.type==='progress') setLabel(item.label)
         if(item.type==='delta') {setLabel('');setLive(previous=>previous+item.text)}
         if(item.type==='done') {
-          setMessages(item.messages);setLive('');setSelected(item.selected);setPending(item.pending??null);setFocus(undefined);if(confirm)profile.reload()
-          if(item.results){setResults(item.results);setDetail(null);resultsPanel.current?.scrollTo({top:0})}
+          setMessages(item.messages);setLive('');setSelected(item.selected);setPending(item.pending??null);setFocus(undefined);threadId.current=item.id;onThreadLoaded(item.id);onReply();if(confirm)void api<ProfileRecord>('/profile').then(onSaved).catch(()=>undefined)
+          if(item.results){setResults(item.results);setShowJobs(true);setDetail(null);resultsPanel.current?.scrollTo({top:0})}
           if(!item.results&&results) {
-            void api<ChatResults>('/chat/jobs').then(page=>setResults(previous=>previous&&{
+            void api<ChatResults>('/chat/jobs'+chatQuery(threadId.current)).then(page=>setResults(previous=>previous&&{
               ...previous,items:previous.items.map(card=>page.items.find(updated=>updated.job.id===card.job.id)??card)
             })).catch(()=>undefined)
             if(item.selected)void api<ChatJob>('/chat/jobs/'+item.selected).then(card=>setDetail(previous=>previous?.job.id===card.job.id?card:previous)).catch(()=>undefined)
           }
         }
-      },request.signal,confirm,confirm?pending?.id:undefined,focus)
+      },request.signal,confirm,confirm?pending?.id:undefined,focus,threadId.current)
     } catch(failure) {
       if(!request.signal.aborted){
         setProblem(errorText(failure))
         if(!confirm&&failure instanceof ChatError&&[402,422].includes(failure.status))setKeyFailed(true)
       }
       setMessages(previous=>previous.slice(0,-1));if(!confirm)setText(message);setLive('')
+      if(failure instanceof ChatError&&failure.status===409)initial.reload()
     } finally {
       controller.current=null;setBusy(false);setLabel('')
     }
@@ -288,12 +362,12 @@ export function CareerChat() {
     const observer=new IntersectionObserver(([entry])=>{if(entry.isIntersecting)loadMore()}, {root:resultsPanel.current})
     observer.observe(moreJobs.current)
     return ()=>observer.disconnect()
-  },[results?.next,detail,mobile,busy,actions.busy,actions.error])
+  },[results?.next,detail,mobile,showJobs,busy,actions.busy,actions.error])
 
-  const connected=!!activeConnection?.connected&&!keyFailed
-  const started=messages.length>0||busy||results!==null||!!document||upload.busy||!!localNote
-  const profileName=profile.data?.data.name?.split(' ')[0]||user.name.split(' ')[0]
-  const canSend=!!text.trim()&&connected&&!!initial.data&&!busy&&!document
+  const connected=!!connection?.connected&&!keyFailed
+  const started=messages.length>0||busy||results!==null||!!document||upload.busy||!!localNote||!!pending
+  const profileName=profile.data.name?.split(' ')[0]||user.name.split(' ')[0]
+  const canSend=!!text.trim()&&!!initial.data&&!busy&&!document&&!upload.busy
   const input=<form className="chat-composer" onSubmit={submit}>
     {selected&&<div className="chat-context"><span>Asking about {detail?.job.id===selected?detail.job.title:results?.items.find(item=>item.job.id===selected)?.job.title??'the selected job'}</span><Button variant="ghost" size="xs" onClick={()=>setSelected(null)}>Clear</Button></div>}
     <div className="chat-input-row"><label className="sr-only" htmlFor="career-message">Message Nexora</label>
@@ -307,7 +381,7 @@ export function CareerChat() {
         </div>}
       </div>
       <textarea id="career-message" ref={composer} readOnly={!!document} rows={2} maxLength={4000} value={text}
-        placeholder={document?'Finish reviewing your document above':connected?'Ask about jobs, skills or interviews…':'Connect AI to send a message'}
+        placeholder={document?'Finish reviewing your document above':connected?'Ask about jobs, skills or interviews…':'Try “Find jobs” or “Make a study plan”'}
         onChange={event=>{setText(event.target.value);setFocus(undefined)}} onKeyDown={event=>{
           if(event.key==='Enter'&&!event.shiftKey&&!event.nativeEvent.isComposing&&canSend){event.preventDefault();void submit()}
         }}/>
@@ -315,31 +389,39 @@ export function CareerChat() {
         <Button type="submit" aria-label="Send message" size="icon-lg" disabled={!canSend}><ArrowUp size={21}/></Button>}
     </div>
   </form>
-  return <div className={'career-chat '+(started?'chat-started ':'')+(results?'has-results ':'')+'view-'+mobile}>
+  return <div className={'career-chat '+(started?'chat-started ':'')+(results&&showJobs?'has-results ':'')+'view-'+mobile}>
     <header className="chat-setup">
-      <DeepSeekSettings connection={activeConnection} initialOpen={keyFailed} key={String(keyFailed)} onChange={value=>{setConnection(value);setKeyFailed(false);setProblem('')}}/>
+      <div className="chat-toolbar">{controls}<div className="chat-toolbar-right">
+        {results&&!showJobs&&<Button variant="outline" size="sm" onClick={()=>{setShowJobs(true);setMobile('jobs')}}><PanelRightOpen size={16}/> Show jobs ({results.total})</Button>}
+        {connection?.connected&&!keyFailed&&<DeepSeekSettings connection={connection} onChange={onConnection}/>}
+      </div></div>
+      {(!connection?.connected||keyFailed)&&<DeepSeekSettings connection={connection} initialOpen={keyFailed} key={String(keyFailed)} onChange={value=>{onConnection(value);setKeyFailed(false);setProblem('')}}/>}
       <Feedback error={error}/>
-      {initial.error&&<Button variant="outline" onClick={initial.reload}>Reload chat</Button>}
+      {initial.error&&<div className="actions"><Button variant="outline" onClick={initial.reload}>Reload chat</Button>{thread&&<Button variant="ghost" onClick={onLatest}>Back to recent chat</Button>}</div>}
     </header>
-    {results&&<div className="chat-mobile-tabs" aria-label="Chat and job views">
+    {results&&showJobs&&<div className="chat-mobile-tabs" aria-label="Chat and job views">
       <Button variant={mobile==='chat'?'default':'outline'} onClick={()=>setMobile('chat')} aria-pressed={mobile==='chat'}>Chat</Button>
       <Button variant={mobile==='jobs'?'default':'outline'} onClick={()=>setMobile('jobs')} aria-pressed={mobile==='jobs'}>Jobs ({results.total})</Button>
+      {mobile==='chat'&&<Button variant="ghost" size="sm" aria-label="Close jobs" onClick={()=>setShowJobs(false)}><X size={17}/></Button>}
     </div>}
-    <section className="chat-conversation" ref={conversation} aria-label="Conversation" tabIndex={0}>
+    <section className="chat-conversation" ref={conversation} aria-label="Conversation" tabIndex={0} onScroll={event=>{
+      const pane=event.currentTarget
+      followReply.current=pane.scrollHeight-pane.scrollTop-pane.clientHeight<140
+    }}>
       {!started&&<div className="chat-center"><Welcome name={profileName}/>{input}
-        <div className="chat-suggestions">{prompts.map(item=>{const {title,sample,icon:Icon}=item;return <Button variant="outline" key={title} onClick={()=>{setText(sample);setFocus('focus' in item?item.focus:undefined);composer.current?.focus()}}><Icon size={15}/>{title}</Button>})}</div>
+        <div className="chat-suggestions">{prompts.map(item=>{const {title,sample,icon:Icon}=item;return <Button variant="outline" key={title} onClick={()=>{setText(sample);setFocus(undefined);composer.current?.focus()}}><Icon size={15}/>{title}</Button>})}</div>
       </div>}
       {started&&<div className="chat-transcript">
         {messages.map((item,index)=><Reply key={index} message={item} onAttach={chooseFile}/>)}
         {upload.busy&&<div className="chat-working" role="status"><i/><i/><i/><span>Reading your document…</span></div>}
-        {document&&profile.data&&<ChatDocument key={document.id} document={document} profile={profile.data.data}
+        {document&&<ChatDocument key={document.id} document={document} profile={profile.data} thread={threadId.current}
           connected={connected} onClose={()=>setDocument(null)} onSaved={next=>{
             const details=next.data
             const prompt=document.kind==='certificate'?'I saved the certificate. Ask me what to practise next.':
               !details.graduation_year?'I saved those details. What year will you graduate?':
               !details.skills?.length?'I saved those details. What is one skill you have used in class or in a project?':
               'I saved those details. Ask me to find jobs, check your skills, or make a study plan.'
-            setDocument(null);profile.reload();setLocalNote(prompt)
+            setDocument(null);onSaved(next);setLocalNote(prompt);onReply()
           }}/>}
         {localNote&&<Reply message={{role:'assistant',content:localNote}}/>}
         {pending?.kind==='profile'&&<div className="chat-checks pending-change">
@@ -356,36 +438,22 @@ export function CareerChat() {
         {live&&<Reply message={{role:'assistant',content:live}}/>}
       </div>}
     </section>
-    {results&&<aside className="chat-results" aria-label="Job results" ref={resultsPanel} tabIndex={0}>
+    {results&&showJobs&&<aside className="chat-results" aria-label="Job results" ref={resultsPanel} tabIndex={0}>
+      <header className="results-heading"><div><h2>Job results</h2><p>{results.items.length.toLocaleString('en-IN')} of {results.total.toLocaleString('en-IN')} shown{results.checked!==undefined&&<> · {results.checked.toLocaleString('en-IN')} checked</>}</p>
+        {!!results.active_filters?.length&&<p className="chat-active-filters">{results.active_filters.join('  /  ')}</p>}</div><Button variant="ghost" size="icon" aria-label="Close jobs" title="Close jobs" onClick={()=>{setShowJobs(false);setMobile('chat')}}><X size={19}/></Button></header>
       {detail?<JobDetails card={detail} onClose={()=>setDetail(null)} onSave={()=>save(detail)} onAsk={(text,nextFocus)=>ask(detail,text,nextFocus)} onChecked={job=>{
         setDetail(current=>current?.job.id===job.id?{...current,job}:current)
         setResults(current=>current&&{...current,items:current.items.map(item=>item.job.id===job.id?{...item,job}:item)})
       }}/>:<>
-        <header className="results-heading"><div><h2>Job results</h2><p>{results.total} {results.total===1?'listing':'listings'} · Refine your search in chat</p></div><BriefcaseBusiness size={20}/></header>
         {!results.total&&<p className="chat-no-results">No listings matched. Try a nearby city or ask which filters ruled out results.</p>}
         <div className="chat-job-list">{results.items.map((card,index)=><article className="chat-job" key={card.job.id}>
           <div className="chat-job-heading"><span className="job-pick" aria-label={'Result '+(index+1)}>{index+1}</span><div><h3><button className="job-title-link" onClick={()=>{setDetail(card);setSelected(card.job.id);resultsPanel.current?.scrollTo({top:0})}}>{card.job.title}</button></h3><p>{[card.job.company,card.job.location||'Location not listed',card.job.employment||'Job type not listed',card.job.workplace].filter((value,index,array)=>value&&array.indexOf(value)===index).join(' · ')}</p></div>
           <Button size="sm" variant="ghost" onClick={()=>{setDetail(card);setSelected(card.job.id);resultsPanel.current?.scrollTo({top:0})}}>View details <ArrowRight size={15}/></Button></div>
-          <JobSummary card={card}/><JobActions card={card} onSave={()=>save(card)} onAsk={()=>ask(card)}/>
+          <JobSummary card={card}/>
         </article>)}</div>
         {results.next!==null&&<div className="results-more" ref={moreJobs}><Button variant="outline" disabled={actions.busy||busy} onClick={loadMore}>Show more jobs <ArrowDown size={15}/></Button></div>}
       </>}
     </aside>}
     {started&&<footer className="chat-composer-dock">{input}</footer>}
   </div>
-}
-
-export function ChatDock({children}:{children?:ReactNode}) {
-  const [open,setOpen]=useState(false)
-  const navigate=useNavigate()
-  return <Dialog.Root open={open} onOpenChange={setOpen}>
-    <Dialog.Trigger render={<Button className="chat-dock-launcher" variant="outline"><MessageCircle size={16}/> Ask Nexora</Button>}/>
-    <Dialog.Portal><Dialog.Backdrop className="chat-dialog-backdrop"/><Dialog.Popup className="chat-dialog">
-      <Dialog.Title>Ask Nexora</Dialog.Title><Dialog.Description>Continue your conversation in chat.</Dialog.Description>
-      <form onSubmit={event=>{event.preventDefault();const draft=String(new FormData(event.currentTarget).get('question')??'').trim();if(draft){setOpen(false);navigate('/workspace',{state:{draft}})}}}>
-        <label>Message<Input name="question" placeholder="What would you like help with?" required/></label>
-        <div className="actions"><Button type="submit">Open in chat</Button><Dialog.Close render={<Button variant="outline">Cancel</Button>}/>{children}</div>
-      </form>
-    </Dialog.Popup></Dialog.Portal>
-  </Dialog.Root>
 }

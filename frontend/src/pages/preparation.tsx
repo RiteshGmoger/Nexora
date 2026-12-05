@@ -1,7 +1,7 @@
 import { ArrowRight, ArrowUpRight, Check, ChevronDown, Compass, Map, Plus, Target } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
-import { type Career, type Match, type ProfileRecord, type Roadmap, type Task, send, useAction, useData } from '@/api'
+import { type Career, type Match, type ProfileRecord, type Job, type Roadmap, type Task, send, useAction, useData } from '@/api'
 import { ActionLink, Busy, Empty, EvidenceRows, Feedback, PageTitle, SectionTitle, Surface, Wait } from '@/components/shared'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -66,40 +66,59 @@ function TaskRow({task,onChange}:{task:Task;onChange:(task:Task)=>void}) {
 export function RoadmapPage() {
   const query=new URLSearchParams(useLocation().search)
   const navigate=useNavigate()
+  const jobId=query.get('job')
+  const roleParam=query.get('role')
   const plans=useData<Roadmap[]>('/roadmaps')
   const profile=useData<ProfileRecord>('/profile')
+  const job=useData<Job>(jobId?'/jobs/'+jobId:null)
   const [created,setCreated]=useState<Roadmap|null>(null)
-  const [chosen,setChosen]=useState(query.get('role')||'')
-  const [weeks,setWeeks]=useState<number|null>(null)
+  const [chosen,setChosen]=useState(roleParam||'')
+  const [days,setDays]=useState<number|null>(null)
   const [minutes,setMinutes]=useState<number|null>(null)
   const [style,setStyle]=useState('')
-  const [edit,setEdit]=useState(Boolean(query.get('role')))
+  const [edit,setEdit]=useState(Boolean(query.get('role')||jobId))
+  const [newPlan,setNewPlan]=useState(Boolean(jobId||roleParam))
+  useEffect(()=>{
+    setChosen(roleParam||'');setDays(null);setMinutes(null);setStyle('')
+    setEdit(!!(jobId||roleParam));setNewPlan(!!(jobId||roleParam))
+  },[jobId,roleParam])
   const action=useAction()
   const planId=query.get('plan')
-  const current=(created&&(!planId||created.id===planId)?created:null)??plans.data?.find(plan=>plan.id===planId)??plans.data?.[0]??null
-  const role=chosen||current?.role||profile.data?.data.target||'software'
-  const timeline=weeks??current?.weeks??4
-  const availability=minutes??current?.minutes??30
-  const method=style||current?.style||'hands-on'
+  const current=(created&&(!planId||created.id===planId)?created:null)??(planId?plans.data?.find(plan=>plan.id===planId):plans.data?.[0])??null
+  const editingPlan=edit&&!newPlan?current:null
+  const role=chosen||editingPlan?.role||(jobId?'':profile.data?.data.target||'software')
+  const timeline=days??editingPlan?.days??(editingPlan?editingPlan.weeks*7:28)
+  const availability=minutes??editingPlan?.minutes??30
+  const method=style||editingPlan?.style||'hands-on'
+  function resetForm() {
+    setChosen('');setDays(null);setMinutes(null);setStyle('')
+  }
   const done=current?.tasks.filter(task=>task.done).length||0
   const groups=current?.tasks.reduce<Record<number,Task[]>>((map,task)=>({...map,[task.week]:[...(map[task.week]||[]),task]}),{})
   function build(regenerate:boolean) {
     void action.run(async()=>{
-      const plan=await send<Roadmap>('/roadmaps'+(regenerate&&current?'/'+current.id:''),regenerate?'PUT':'POST',{role,weeks:timeline,minutes:availability,style:method,...(query.get('job')?{opportunity_id:query.get('job')}:{})})
-      setCreated(plan);setEdit(false);plans.reload();navigate('/workspace/roadmap?plan='+plan.id,{replace:true})
+      const plan=await send<Roadmap>('/roadmaps'+(regenerate&&current?'/'+current.id:''),regenerate?'PUT':'POST',{
+        role,days:timeline,minutes:availability,style:method,...(jobId?{opportunity_id:jobId}:{}),
+      })
+      setCreated(plan);setEdit(false);setNewPlan(false);resetForm();plans.reload();navigate('/workspace/roadmap?plan='+plan.id,{replace:true})
     },regenerate?'Roadmap updated.':'Roadmap created.')
   }
-  return <div className="stack"><PageTitle title="My preparation plan" description="A practical plan built from your target role, evidence and available time." action={current&&!edit&&<Button variant="outline" onClick={()=>{setEdit(true);setChosen(current.role)}}><Plus size={15}/> Adjust schedule</Button>}/>
-    <Feedback error={action.error} message={action.message}/>
+  return <div className="stack"><PageTitle title="My study plan" description="Choose what to learn and track your progress." action={current&&!edit&&<div className="actions">
+      <Button onClick={()=>{resetForm();setNewPlan(true);setEdit(true)}}><Plus size={15}/> New study plan</Button>
+      <Button variant="outline" onClick={()=>{resetForm();setNewPlan(false);setEdit(true)}}>Adjust schedule</Button>
+    </div>}/>
+    <Feedback error={job.error||action.error||(planId&&plans.data&&!current?'This study plan could not be found.':undefined)} message={action.message}/>
     <Wait loading={plans.loading} error={plans.error} retry={plans.reload}>{plans.data&&<>
-      {(!current||edit)&&<Surface><div className="title-icon"><span className="feature-icon purple"><Map size={20}/></span><div><h2>Plan your preparation</h2><p>Choose the role, time and practice style you can commit to.</p></div></div>
-        <form className="stack" onSubmit={event=>{event.preventDefault();build(Boolean(current)&&!query.get('job'))}}><div className="form-grid"><RoleSelect value={role} onChange={setChosen}/><label>Number of weeks<Input type="number" min={1} max={12} value={timeline} onChange={event=>setWeeks(event.target.valueAsNumber||0)} required/></label>
+      {(!current||edit)&&<Surface><div className="title-icon"><span className="feature-icon purple"><Map size={20}/></span><div><h2>{jobId?'Plan for this job':'Set up your study plan'}</h2><p>{job.data?job.data.title+' · '+job.data.company:'Choose the role and how much time you have.'}</p></div></div>
+        <form className="stack" onSubmit={event=>{event.preventDefault();build(Boolean(editingPlan))}}><div className="form-grid"><label>Role<select value={role} onChange={event=>setChosen(event.target.value)}>
+          {jobId&&<option value="">Use the selected job</option>}{roles.map(([id,label])=><option key={id} value={id}>{label}</option>)}
+        </select></label><label>Number of days<Input type="number" min={1} max={84} value={timeline} onChange={event=>setDays(event.target.valueAsNumber||0)} required/></label>
           <label>Minutes per weekday<Input type="number" min={10} max={240} value={availability} onChange={event=>setMinutes(event.target.valueAsNumber||0)} required/></label><label>Learning style<select value={method} onChange={event=>setStyle(event.target.value)}><option value="hands-on">Hands-on</option><option value="reading">Read, then practice</option></select></label></div>
-          <div className="actions"><Button type="submit" disabled={action.busy}><Busy busy={action.busy}>{current&&!query.get('job')?'Regenerate roadmap':'Generate roadmap'} <ArrowRight size={16}/></Busy></Button>{current&&<Button type="button" variant="outline" onClick={()=>setEdit(false)}>Cancel</Button>}</div></form>
+          <div className="actions"><Button type="submit" disabled={action.busy||job.loading||!!job.error}><Busy busy={action.busy}>{editingPlan?'Save changes':'Create study plan'} <ArrowRight size={16}/></Busy></Button>{current&&<Button type="button" variant="outline" onClick={()=>{setEdit(false);setNewPlan(false);resetForm();if(jobId)navigate('/workspace/roadmap')}}>Cancel</Button>}</div></form>
       </Surface>}
       {current&&<><Surface className="roadmap-summary">
         {plans.data.length>1&&<label>Saved study plans<select aria-label="Saved study plans" value={current.id} onChange={event=>{
-          setCreated(null);setChosen('');setWeeks(null);setMinutes(null);setStyle('');setEdit(false)
+          setCreated(null);resetForm();setNewPlan(false);setEdit(false)
           navigate('/workspace/roadmap?plan='+event.target.value)
         }}>
           {plans.data.map(plan=><option key={plan.id} value={plan.id}>{roles.find(([id])=>id===plan.role)?.[1]||plan.role} · {plan.days??plan.weeks*7} days · {plan.tasks.filter(task=>task.done).length}/{plan.tasks.length} done</option>)}

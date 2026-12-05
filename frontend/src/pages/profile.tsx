@@ -8,6 +8,7 @@ import { useAccount } from '@/components/workspace'
 import { Button } from '@/components/ui/button'
 
 export function ProfilePage() {
+  const {chatPath}=useAccount()
   const profile=useData<ProfileRecord>('/profile')
   const documents=useData<Resume[]>('/resumes')
   const action=useAction()
@@ -16,7 +17,7 @@ export function ProfilePage() {
   return <div className="stack"><PageTitle title="My profile & resume" description="Review the details and documents you have saved."/>
     <Feedback error={action.error} message={action.message}/>
     <Wait loading={profile.loading} error={profile.error} retry={profile.reload}>{saved&&<Surface>
-      <SectionTitle title="Your student profile" action={<Button variant="outline" render={<Link to="/workspace" state={{draft:'Help me update my profile. Ask one question at a time.',focus:'profile'}}>Update in chat</Link>}/>}/>
+      <SectionTitle title="Your student profile" action={<Button variant="outline" render={<Link to={chatPath} state={{draft:'Help me update my profile. Ask one question at a time.',focus:'profile'}}>Update in chat</Link>}/>}/>
       <dl className="metadata">{[
         ['Name',saved.name],['College',saved.university],['Degree',saved.degree],['Branch',saved.branch],
         ['Year of study',saved.academic_year],['Graduation year',saved.graduation_year],['Location',saved.location],
@@ -28,14 +29,14 @@ export function ProfilePage() {
       <Wait loading={documents.loading} error={documents.error} retry={documents.reload}>{documents.data&&
         (documents.data.length?<div className="resume-list">{documents.data.map(row=><div className="resume-row" key={row.id}><FileText size={18}/>
           <div><strong>{row.filename}</strong><small>{row.kind==='certificate'?'Certificate':'Resume'} · {humanDate(row.created_at)} · {row.status}</small>{row.error&&<Feedback error={row.error}/>}</div>
-          {row.status!=='failed'&&<Button variant="ghost" size="icon" aria-label={'Review '+row.filename} render={<Link to="/workspace" state={{reviewId:row.id}}><Pencil size={16}/></Link>}/>}
+          {row.status!=='failed'&&<Button variant="ghost" size="icon" aria-label={'Review '+row.filename} render={<Link to={chatPath} state={{reviewId:row.id}}><Pencil size={16}/></Link>}/>}
           <Button variant="ghost" size="icon" aria-label={'Download '+row.filename} render={<a href={'/api/resumes/'+row.id+'/download'}><Download size={16}/></a>}/>
           {remove===row.id?<div className="actions"><Button variant="destructive" size="sm" disabled={action.busy} onClick={()=>void action.run(async()=>{
             await send('/resumes/'+row.id,'DELETE');setRemove(null);documents.reload()
           },'Document removed.')}>Confirm delete</Button><Button size="sm" variant="outline" onClick={()=>setRemove(null)}>Cancel</Button></div>:
             <Button variant="ghost" size="icon" aria-label={'Delete '+row.filename} onClick={()=>setRemove(row.id)}><Trash2 size={16}/></Button>}
         </div>)}</div>:<p className="muted">Attach a resume or certificate with the plus button in chat.</p>)}</Wait>
-      <ActionLink to="/workspace" quiet>Open chat</ActionLink>
+      <ActionLink to={chatPath} quiet>Open chat</ActionLink>
     </Surface>
   </div>
 }

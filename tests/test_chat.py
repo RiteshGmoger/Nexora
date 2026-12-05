@@ -6,6 +6,9 @@ import stat
 
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
+from sqlalchemy import text
+from alembic import command
+from alembic.config import Config
 
 from app.config import Settings
 from app.dates import ist_today
@@ -16,7 +19,7 @@ from tests.test_workspace import posting, register
 
 
 def test_private_chat_and_strict_search(tmp_path, monkeypatch):
-    settings = Settings(database_url=f"sqlite:///{tmp_path / 'app.sqlite3'}", boards="example=Example")
+    settings = Settings(database_url=f"sqlite:///{tmp_path / 'app.sqlite3'}", boards="example=Example", lever_boards="", ashby_boards="")
     fake_key = "fixture-key-only"
     second_key = "fixture-bad-key"
     calls = []
@@ -74,12 +77,12 @@ def test_private_chat_and_strict_search(tmp_path, monkeypatch):
             return records[-1]
 
         assert say("Where should I look?")["messages"][-1]["content"] == "Which city should I search in?"
-        first = say("Find internships")["results"]
+        first = say("Find internships in Bengaluru with Python")["results"]
         assert first["total"] == 15 and len(first["items"]) == 12
         assert len(client.get("/api/chat/jobs?offset=12").json()["items"]) == 3
         assert say("Only 2028")["results"]["total"] == 14
         assert calls[-1]["profile"]["graduation_year"] == 2028
-        assert calls[-1]["search_filters"]["location"] == "Bangalore"
+        assert calls[-1]["search_filters"]["location"] == "Bengaluru"
         assert say("Save the first job")["messages"][-1]["content"].startswith("Saved")
         assert client.get("/api/applications").json()[0]["status"] == "Saved"
         assert "reminder" in say("Remind me about the interview")["messages"][-1]["content"]
@@ -99,7 +102,7 @@ def test_private_chat_and_strict_search(tmp_path, monkeypatch):
 def test_local_and_optional_ai_resume_review(tmp_path, monkeypatch):
     settings = Settings(database_url=f"sqlite:///{tmp_path / 'app.sqlite3'}")
     monkeypatch.setattr(deepseek, "test_connection", lambda key: None)
-    monkeypatch.setattr(deepseek, "complete", lambda key, messages, **options: {"degree": "BCA", "name": "Test Student"})
+    monkeypatch.setattr(deepseek, "complete", lambda key, messages, **options: {"degree": "BCA", "name": "Test Student", "graduation_year": "unknown", "skills": ["Python", 4]})
     with TestClient(create_app(settings)) as client:
         assert register(client).is_success
         assert client.get("/api/profile").json()["data"]["degree"] == ""
@@ -118,6 +121,8 @@ def test_local_and_optional_ai_resume_review(tmp_path, monkeypatch):
         assert client.put("/api/chat/connection", json={"key": "fixture-key-only"}).is_success
         result = client.post(f"/api/resumes/{docx['id']}/ai-draft").json()
         assert result["draft"]["degree"] == "BCA"
+        assert result["draft"]["skills"][0]["name"] == "Python"
+        assert "graduation_year" not in result["draft"]
         assert not client.get("/api/profile").json()["onboarding_done"]
         assert client.post(f"/api/resumes/{docx['id']}/confirm", json=result["draft"]).is_success
         assert client.get("/api/profile").json()["data"]["degree"] == "BCA"
@@ -289,3 +294,146 @@ def test_roamies_route_uses_only_configured_helper_and_key(monkeypatch, tmp_path
 
     monkeypatch.setattr(router_claude.subprocess,"run",helper)
     assert deepseek.complete(credential,[{"role":"user","content":"Test"}],structured=True) == {"ok":True}
+
+
+def test_chat_threads_preserve_legacy_history_and_survive_deletion(tmp_path, monkeypatch):
+    settings = Settings(database_url=f"sqlite:///{tmp_path / 'app.sqlite3'}", boards="", lever_boards="", ashby_boards="")
+    engine = make_engine(settings.database_url)
+    config = Config("alembic.ini")
+    with engine.connect() as db:
+        config.attributes["connection"] = db
+        command.upgrade(config, "0005")
+    with engine.begin() as db:
+        db.execute(text("INSERT INTO users (id,email,password,name,demo,template,created_at) VALUES "
+                        "('legacy','legacy@example.test','fixture','Legacy',0,0,CURRENT_TIMESTAMP)"))
+        state = {"messages": [{"role":"user", "content":"Keep this message"}], "results":["gone-job"], "filters":{"location":"Bengaluru"}}
+        db.execute(text("INSERT INTO chat_workspaces VALUES ('legacy', :state, 4)"), {"state": json.dumps(state)})
+    monkeypatch.setattr(deepseek, "test_connection", lambda key: None)
+    monkeypatch.setattr(deepseek, "complete", lambda *args, **kwargs: {"action":"ask", "question":"Which city?"})
+    with TestClient(create_app(settings)) as first:
+        with engine.connect() as db:
+            assert json.loads(db.execute(text("SELECT state FROM chat_threads WHERE id='legacy'")).scalar()) == state
+        register(first)
+        assert first.put("/api/chat/connection", json={"key":"fixture-chat-tester"}).is_success
+        one = first.post("/api/chat/threads").json()["id"]
+        two = first.post("/api/chat/threads").json()["id"]
+        sent = first.post("/api/chat?thread=" + one, json={"message":"Find internships"})
+        assert json.loads(sent.text.splitlines()[-1])["id"] == one
+        assert first.get("/api/chat?thread=" + two).json()["messages"] == []
+        assert first.get("/api/chat/threads").json()[0]["title"] == "Find internships"
+        assert len(first.get("/api/export").json()["chats"]) == 2
+        with TestClient(create_app(settings)) as second:
+            register(second, "other@example.test")
+            assert second.get("/api/chat?thread=" + one).status_code == 404
+            assert second.get("/api/chat/jobs?thread=" + one).status_code == 404
+            assert second.delete("/api/chat/threads/" + one).status_code == 404
+        assert first.delete("/api/chat/threads/" + one).status_code == 204
+        assert first.get("/api/chat?thread=" + one).status_code == 404
+        assert first.get("/api/chat?thread=" + two).json()["id"] == two
+        assert first.get("/api/chat/connection").json()["connected"]
+
+
+def test_interview_sources_without_a_second_model_call(tmp_path, monkeypatch):
+    settings = Settings(database_url=f"sqlite:///{tmp_path / 'app.sqlite3'}", reddit_client_id="")
+    monkeypatch.setattr(deepseek, "test_connection", lambda key: None)
+    monkeypatch.setattr(deepseek, "complete", lambda *args, **kwargs:
+                        {"action":"interview", "company":"Jane Street", "role":"Quantitative Trader"})
+    def unavailable(*args):
+        raise AssertionError("Source information and practice should survive an unavailable writer")
+    monkeypatch.setattr(deepseek, "stream", unavailable)
+    with TestClient(create_app(settings)) as client:
+        register(client)
+        assert client.put("/api/chat/connection", json={"key":"fixture-chat-tester"}).is_success
+        response = client.post("/api/chat", json={"message":"Give me real trading interview questions"})
+        answer = json.loads(response.text.splitlines()[-1])["messages"][-1]
+        assert "Practice questions" in answer["content"]
+        assert any(row["kind"] == "Official practice material" for row in answer["sources"])
+        assert not any("Candidate" in row["kind"] for row in answer["sources"])
+
+
+def test_resume_coach_uses_the_confirmed_profile_with_consent(tmp_path, monkeypatch):
+    settings = Settings(database_url=f"sqlite:///{tmp_path / 'app.sqlite3'}")
+    used = []
+    monkeypatch.setattr(deepseek, "test_connection", lambda key: None)
+
+    def reply(key, messages, **options):
+        used.append(json.loads(messages[-1]["content"]))
+        return "Lead with your Python coursework."
+
+    monkeypatch.setattr(deepseek, "complete", reply)
+    with TestClient(create_app(settings)) as client:
+        register(client)
+        client.put("/api/profile", json={"skills":[{"name":"Python"}]})
+        assert client.put("/api/chat/connection", json={"key":"fixture-coach-tester"}).is_success
+        payload = {"mode":"resume", "text":"Class coursework", "target":"Intern"}
+        assert client.post("/api/coach", json=payload).json()["provider"] == "Local suggestions"
+        assert not used
+        payload["external_consent"] = True
+        assert client.post("/api/coach", json=payload).json()["provider"] == "DeepSeek"
+        assert used[0]["confirmed_profile"]["skills"][0]["name"] == "Python"
+
+        def unavailable(*args, **kwargs):
+            raise deepseek.ProviderError("Provider busy", 429)
+
+        monkeypatch.setattr(deepseek, "complete", unavailable)
+        assert client.post("/api/coach", json=payload).json()["provider"] == "Local tips · AI unavailable"
+        upload = client.post("/api/resumes", files={"file": ("profile.docx", resumes.example_docx("Test Student"))}).json()
+        assert client.post(f"/api/resumes/{upload['id']}/ai-draft").status_code == 429
+        assert client.post(f"/api/resumes/{upload['id']}/confirm", json=upload["extracted"]).is_success
+
+
+def test_broad_search_correction_and_full_catalogue(tmp_path, monkeypatch):
+    from app.db.models import ChatThread, Opportunity, Source
+
+    settings = Settings(database_url=f"sqlite:///{tmp_path / 'app.sqlite3'}", boards="", lever_boards="", ashby_boards="")
+    monkeypatch.setattr(deepseek, "test_connection", lambda key: None)
+    def route(key, messages, **kwargs):
+        message = json.loads(messages[-1]["content"])["message"]
+        if message == "Show me job 2050":
+            return {"action": "job", "references": [2050]}
+        return {"action":"search", "filters":{"employment":"Internship","years":[2028],
+                "minimum_monthly_inr":20000,"no_experience":True,"location":"London","skills":["Python"]}}
+    monkeypatch.setattr(deepseek, "complete", route)
+    monkeypatch.setattr(deepseek, "stream", lambda key, messages: iter(["Check the listed requirements."]))
+    app = create_app(settings)
+    with TestClient(app) as client:
+        assert register(client).is_success
+        assert client.put("/api/profile", json={"graduation_year":2028, "skills":[{"name":"Python"}]}).is_success
+        assert client.put("/api/chat/connection", json={"key":"fixture-chat-tester"}).is_success
+        thread = client.post("/api/chat/threads").json()["id"]
+        with Session(app.state.engine) as db:
+            db.add(Source(id="test-board", label="Test employer"))
+            db.flush()
+            db.add_all(Opportunity(source_id="test-board", title=f"Software Engineer {index:04}", company="Test Employer", external_id=str(index),
+                                  url_key=str(index), description="", employment="Full-Time: New Grad" if index % 2 else None)
+                       for index in range(2051))
+            db.add(Opportunity(source_id="test-board", title="Summer Intern", company="Test Employer", external_id="intern",
+                               url_key="intern", description="", employment="Summer Internship"))
+            db.get(ChatThread, thread).state = {"filters":{"employment":"Internship","years":[2028]}}
+            db.commit()
+
+        def say(message):
+            result = client.post("/api/chat", params={"thread":thread}, json={"message":message})
+            assert result.is_success, result.text
+            return json.loads(result.text.splitlines()[-1])
+
+        correction = say("i dint ask for internship bro what u doing?")
+        assert correction["filters"] == {"exclude_internships":True}
+        assert correction["results"]["checked"] == 2052 and correction["results"]["total"] == 2051
+        assert "pay" not in correction["messages"][-1]["content"].casefold()
+        broad = say("can u hep me find job and all")
+        assert broad["filters"] == {} and broad["results"]["total"] == 2052
+        assert broad["messages"][-1]["search"]["matched"] == 2052
+        assert client.get("/api/chat/jobs", params={"thread":thread,"offset":2040}).json()["next"] is None
+        assert say("Show me job 2050")["selected"]
+        guarded = say("Find software engineering jobs")
+        assert guarded["filters"] == {"role":"software engineering"}
+        listed = client.get("/api/jobs", params={"page_size":30, "offset":2040}).json()
+        assert listed["total"] == 2052 and len(listed["items"]) == 12
+        assert client.get("/api/jobs", params={"page_size":30,"employment":"Full-time"}).json()["total"] == 1025
+        assert client.get("/api/jobs", params={"page_size":30,"employment":"Internship"}).json()["total"] == 1
+        client.delete("/api/chat/connection")
+        assert say("Make a 20-day study plan, 25 minutes a day")["type"] == "done"
+        plan = client.get("/api/roadmaps").json()[0]
+        assert plan["days"] == 20 and plan["minutes"] == 25
+        assert max(task["minutes"] for task in plan["tasks"]) <= 25

@@ -22,7 +22,7 @@ export type Roadmap = {id:string; role:string; weeks:number; minutes:number; sty
 export type Application = {id:string; opportunity_id:string; job:Job; status:string; notes:string; checklist:string[];
   reminder_on:string|null; assessment_on:string|null; interview_on:string|null; applied_on?:string|null; links?:string[]|null; needs_attention:boolean; history:{id:string; stage:string; created_at:string}[]}
 export type Reminder = {id:string; opportunity_id:string; title:string; company:string; due_on:string; reasons:string[]; read:boolean; key:string}
-export type Interview = {id:string; topic:string; questions:{prompt:string; concepts:string[]; ai?:boolean}[];
+export type Interview = {id:string; topic:string; thread_id?:string|null; questions:{prompt:string; concepts:string[]; ai?:boolean}[];
   answers:{answer:string; feedback:{covered:string[];missing:string[];explanation:string;follow_up:string;rubric:string}}[]}
 export type Persona = {id:string; name:string; role:string; description:string}
 export type Showcase = {resume:Resume; profile:Profile; job:Job; match:Match; plan:Roadmap; application:Application; interview:Interview; careers:Career[]}
@@ -78,21 +78,25 @@ export function useAction() {
 
 export type ChatConnection = {connected:boolean; model:string; provider?:'deepseek'|'agentrouter'|null;route?:'openai'|'messages'|'claude'|null}
 export type ChatSource = {title:string; url:string; kind:string; date?:string}
-export type ChatMessage = {role:'user'|'assistant'; content:string; attachment?:'resume'|'certificate'|null; checks?:string[]; assumptions?:string[]; sources?:ChatSource[]}
+export type SearchSummary = {checked:number;active_filters:string[]}
+export type ChatMessage = {search?:(SearchSummary&{matched:number});role:'user'|'assistant'; content:string; attachment?:'resume'|'certificate'|null; checks?:string[]; assumptions?:string[]; sources?:ChatSource[]}
 export type ChatJob = {job:Job; match:Match; saved:boolean; careers_url:string|null}
-export type ChatResults = {items:ChatJob[];total:number;next:number|null}
-export type Focus = 'profile'|'stretch'|'skills'|'interview'|'plan'
+export type JobPage<T> = {items:T[];total:number;next:number|null}
+export type ChatResults = JobPage<ChatJob> & Partial<SearchSummary>
+export type Focus = 'profile'|'stretch'|'skills'|'interview'|'interview_sources'|'plan'|'resume'|'job'
 export type ChatPending = {id:string;kind:'profile';fields:Partial<Profile>} |
   {id:string;kind?:'application';job_id:string;title:string;fields:{status:string;applied_on?:string;assessment_on?:string;interview_on?:string}}
-export type ChatSession = {messages:ChatMessage[];searched:boolean;results:ChatResults;selected:string|null;filters:Record<string,unknown>;pending?:ChatPending|null}
+export type ChatThread = {id:string;title:string;updated_at:string}
+export const chatQuery = (thread:string|null) => thread ? `?thread=${encodeURIComponent(thread)}` : ''
+export type ChatSession = {id:string|null;messages:ChatMessage[];searched:boolean;results:ChatResults;selected:string|null;filters:Record<string,unknown>;pending?:ChatPending|null}
 type ChatEvent = {type:'progress'; label:string} | {type:'delta';text:string} |
   ({type:'done'} & Omit<ChatSession,'results'> & {results:ChatResults|null}) | {type:'error';detail:string;status:number}
 
 export class ChatError extends Error {
   constructor(message:string, readonly status:number) { super(message) }
 }
-export async function streamChat(message:string, jobId:string|null, receive:(event:ChatEvent)=>void, signal:AbortSignal, confirm?:"approve"|"cancel", confirmationId?:string, focus?:Focus) {
-  const response = await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},
+export async function streamChat(message:string, jobId:string|null, receive:(event:ChatEvent)=>void, signal:AbortSignal, confirm?:"approve"|"cancel", confirmationId?:string, focus?:Focus, thread:string|null=null) {
+  const response = await fetch('/api/chat'+chatQuery(thread),{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({message,job_id:jobId,confirm,confirmation_id:confirmationId,focus}),signal})
   if (!response.ok) {
     const data = await response.json().catch(()=>null)

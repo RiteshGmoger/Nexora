@@ -1,7 +1,7 @@
 import { ArrowRight, ArrowUpRight, AudioLines, BriefcaseBusiness, CalendarDays, ClipboardList, FileText, Sparkles } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useLocation } from 'react-router'
-import { humanDate, lines, send, useAction, useData, type Application, type Interview, type ProfileRecord } from '@/api'
+import { humanDate, lines, send, useAction, useData, type Application, type ChatConnection, type Interview, type ProfileRecord } from '@/api'
 import { ActionLink, Busy, Empty, Feedback, ListingMark, PageTitle, SectionTitle, Surface, Wait } from '@/components/shared'
 import { useAccount } from '@/components/workspace'
 import { Badge } from '@/components/ui/badge'
@@ -45,7 +45,7 @@ export function ApplicationsPage() {
   const [filter,setFilter]=useState('')
   const [updated,setUpdated]=useState<Record<string,Application>>({})
   const rows=(apps.data||[]).map(item=>updated[item.id]||item)
-  return <div className="stack"><PageTitle title="Applications" description="Log applications you made on company websites. Nexora does not submit them." action={<ActionLink to="/workspace/opportunities">Find jobs <ArrowRight size={15}/></ActionLink>}/>
+  return <div className="stack"><PageTitle title="Applications" description="Keep saved jobs, application dates and interview reminders in one place." action={<ActionLink to="/workspace/opportunities">Find jobs <ArrowRight size={15}/></ActionLink>}/>
     <Wait loading={apps.loading} error={apps.error} retry={apps.reload}>{apps.data&&(rows.length?
       <div className="application-layout"><Surface className="application-list">
         <label>Filter by stage<select value={filter} onChange={event=>setFilter(event.target.value)}><option value="">All stages</option>{stages.map(stage=><option key={stage}>{stage}</option>)}</select></label>
@@ -58,14 +58,19 @@ export function ApplicationsPage() {
 
 const topics=['Technical','DSA','Probability','Computer science','Behavioral','Projects']
 export function InterviewPage() {
+  const {chatPath}=useAccount()
   const history=useData<Interview[]>('/interviews')
   const [topic,setTopic]=useState('Technical')
   const [session,setSession]=useState<Interview|null>(null)
   const [answer,setAnswer]=useState('')
   const action=useAction()
   const active=session?.questions[session.answers.length]
-  return <div className="stack"><PageTitle title="Interview practice" description="Work through questions and get feedback on the concepts you covered."/>
-    <Surface><div className="title-icon"><span className="feature-icon purple"><AudioLines size={20}/></span><div><h2>Start a practice session</h2><p>Text practice · Review the rubric alongside your own reasoning.</p></div></div><form className="actions align-end" onSubmit={event=>{event.preventDefault();void action.run(async()=>{setSession(await send<Interview>('/interviews','POST',{topic}));setAnswer('');history.reload()})}}>
+  return <div className="stack"><PageTitle title="Interview practice" description="Practise one question at a time and review your feedback."/>
+    <div className="actions">
+      <Button render={<Link to={chatPath} state={{draft:'Start a mock interview for a role that suits my profile.'}}>Start AI mock interview</Link>}/>
+      <Button variant="outline" render={<Link to={chatPath} state={{draft:'Help me find public interview experiences.'}}>Find interview experiences</Link>}/>
+    </div>
+    <Surface><div className="title-icon"><span className="feature-icon purple"><AudioLines size={20}/></span><div><h2>Quick practice</h2><p>Choose a topic and use the answer checklist.</p></div></div><form className="actions align-end" onSubmit={event=>{event.preventDefault();void action.run(async()=>{setSession(await send<Interview>('/interviews','POST',{topic}));setAnswer('');history.reload()})}}>
       <label>Practice topic<select value={topic} onChange={event=>setTopic(event.target.value)}>{topics.map(name=><option key={name}>{name}</option>)}</select></label>
       <Button disabled={action.busy} type="submit"><Busy busy={action.busy}>Start practice <ArrowRight size={16}/></Busy></Button>
     </form></Surface><Feedback error={action.error}/>
@@ -74,7 +79,8 @@ export function InterviewPage() {
         <strong>{session.questions[i].prompt}</strong><p>{item.answer}</p><p>{item.feedback.explanation}</p><div className="tag-row">{item.feedback.covered.map(word=><Badge key={word} variant="outline" className="positive">{word}</Badge>)}</div>
         <p>{item.feedback.follow_up}</p><small className="muted">{item.feedback.rubric}</small>
       </div></details>)}
-      {active&&session.questions[0]?.ai&&<ActionLink to="/workspace">Continue AI practice in chat</ActionLink>}
+      {active&&session.questions[0]?.ai&&session.thread_id&&<ActionLink to={`/workspace?thread=${session.thread_id}`}>Continue AI practice in chat</ActionLink>}
+      {active&&session.questions[0]?.ai&&!session.thread_id&&<p className="muted">This mock interview is available to review. Start a new one in chat to keep practising.</p>}
       {active&&!session.questions[0]?.ai&&<form className="stack" onSubmit={event=>{event.preventDefault();void action.run(async()=>{setSession(await send<Interview>('/interviews/'+session.id+'/answer','POST',{answer,index:session.answers.length}));setAnswer('');history.reload()})}}>
         <label><strong>{active.prompt}</strong><textarea value={answer} onChange={event=>setAnswer(event.target.value)} rows={5} minLength={8} maxLength={4500} required placeholder="Explain your approach in a few sentences."/></label>
         <div><Button type="submit" disabled={action.busy||answer.trim().length<8}><Busy busy={action.busy}>Review answer <ArrowRight size={15}/></Busy></Button></div>
@@ -86,6 +92,7 @@ export function InterviewPage() {
 
 export function CoachPage() {
   const {user}=useAccount()
+  const connection=useData<ChatConnection>('/chat/connection')
   const profile=useData<ProfileRecord>('/profile')
   const [mode,setMode]=useState('resume')
   const [target,setTarget]=useState('')
@@ -93,15 +100,15 @@ export function CoachPage() {
   const [consent,setConsent]=useState(false)
   const [result,setResult]=useState<{text:string;provider:string;tokens:number|null;cost:number|null}|null>(null)
   const action=useAction()
-  return <div className="stack"><PageTitle title="Resume coach" description="Get suggestions for describing work you can verify and drafting a cover letter."/>
+  return <div className="stack"><PageTitle title="Improve my resume" description="Use your real projects and experience to write a stronger resume."/>
     <Surface><div className="title-icon"><span className="feature-icon purple"><Sparkles size={20}/></span><div><h2>Work on a draft</h2><p>Paste one project, work experience or resume section to get specific suggestions.</p></div></div>
       <form className="stack" onSubmit={event=>{event.preventDefault();void action.run(async()=>setResult(await send('/coach','POST',{mode,target,text,external_consent:consent})))}}>
         <div className="form-grid"><label>What are you working on?<select value={mode} onChange={event=>setMode(event.target.value)}><option value="resume">Resume and portfolio feedback</option><option value="cover-letter">Cover letter draft</option></select></label><label>Target role<Input value={target} maxLength={230} onChange={event=>setTarget(event.target.value)} placeholder="Software engineering intern"/></label></div>
         <label>Evidence or draft<textarea rows={6} value={text} onChange={event=>setText(event.target.value)} maxLength={4500} required/></label>
-        {!user.demo&&<label className="check-label"><input type="checkbox" checked={consent} onChange={event=>setConsent(event.target.checked)}/> Allow this excerpt to be sent to the configured AI provider for this request</label>}
+        {!user.demo&&<label className="check-label"><input type="checkbox" checked={consent} onChange={event=>setConsent(event.target.checked)}/> {connection.data?.connected?'Use my connected AI and saved profile for this draft':'Allow the configured AI to read this excerpt'}</label>}
         <div className="actions"><Button type="submit" disabled={action.busy||!text.trim()}><Busy busy={action.busy}>Get suggestions <Sparkles size={16}/></Busy></Button>{profile.data?.data.projects.length ? <Button variant="outline" type="button" onClick={()=>setText(profile.data?.data.projects.join('\n').slice(0,4500)||'')}><FileText size={16}/> Use my project evidence</Button>:null}</div>
       </form>
     </Surface><Feedback error={action.error}/>
-    {result&&<Surface><SectionTitle title="Draft feedback" action={<Badge variant="outline">{result.provider}</Badge>}/><p className="job-description">{result.text}</p>{result.tokens!=null&&<small className="muted">{result.tokens} provider tokens</small>}<ActionLink quiet to="/workspace/profile">Edit profile manually <ArrowRight size={15}/></ActionLink></Surface>}
+    {result&&<Surface><SectionTitle title="Draft feedback" action={<Badge variant="outline">{result.provider}</Badge>}/><p className="job-description">{result.text}</p>{result.tokens!=null&&<small className="muted">{result.tokens} provider tokens</small>}<ActionLink quiet to="/workspace/profile">View my profile <ArrowRight size={15}/></ActionLink></Surface>}
   </div>
 }

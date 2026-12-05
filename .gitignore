@@ -1,8 +1,36 @@
+# Secrets
 .env
+.env.*
+!.env.example
+
+# Python
 .venv/
-var/
+venv/
 __pycache__/
+*.py[cod]
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Node
 node_modules/
 frontend/dist/
+dist/
+
+# Local databases and runtime data
+var/
+*.sqlite
+*.sqlite3
+*.db
+
+# Logs and test output
+*.log
 test-output/
+
+# OS and editor files
+.DS_Store
+.idea/
+.vscode/

@@ -136,7 +136,7 @@ class ChatInput(BaseModel):
     job_id: Short | None = None
     confirm: Literal["approve", "cancel"] | None = None
     confirmation_id: str | None = Field(None, pattern=r"^[a-f0-9]{32}$")
-    focus: Literal["profile", "stretch", "skills", "interview", "plan"] | None = None
+    focus: Literal["profile", "stretch", "skills", "interview", "interview_sources", "plan", "resume", "job"] | None = None
 
     @field_validator("message")
     @classmethod
@@ -152,6 +152,7 @@ class SearchFilters(BaseModel):
     location: Short | None = None
     employment: Literal["Internship", "Full-time", "Part-time", "Contract", "Temporary"] | None = None
     workplace: Literal["Remote", "Hybrid", "On-site"] | None = None
+    exclude_internships: bool = False
     years: list[Annotated[int, Field(ge=1950, le=2100)]] | None = Field(None, max_length=12)
     skills: list[Short] | None = Field(None, max_length=15)
     required_skills: list[Short] | None = Field(None, max_length=15)
@@ -167,7 +168,7 @@ class ChatIntent(BaseModel):
     assumptions: list[Short] = Field(default_factory=list, max_length=8)
     filters: SearchFilters = Field(default_factory=SearchFilters)
     reset_search: bool = False
-    references: list[Annotated[int, Field(ge=1, le=200)]] = Field(default_factory=list, max_length=5)
+    references: list[Annotated[int, Field(ge=1, le=50000)]] = Field(default_factory=list, max_length=5)
     company: Short | None = None
     role: Short | None = None
     career_id: Short | None = None

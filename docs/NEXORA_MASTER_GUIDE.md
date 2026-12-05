@@ -1,5 +1,86 @@
 # NEXORA CareerBridge
 
+## Hackathon quick guide
+
+### What to say in 30 seconds
+
+“Nexora helps college students find real jobs and prepare for a specific role. Students review a profile made from their resume, find jobs in plain English, and see which employer requirements they meet or still need to check. Once they pick a job, Nexora gives them a study plan and lets them practise an interview. They apply on the company website and track it here.”
+
+**What makes it useful.** Asha can go from an employer’s requirement to a task she can do today. If the job asks for SQL and she has listed it without an example, Nexora can suggest how to practise it and explain a genuine class project. Show that journey on screen.
+
+### Live demo in five minutes
+
+Use a test student and a sample resume. Asha studies BTech Computer Science, graduates in 2028 and knows Python and SQL.
+
+| Step | Click or type | What to show the judges |
+|---|---|---|
+| 1 | Sign in or finish setup with a sample resume. | Show the reviewed profile. Students choose what to save. |
+| 2 | Type **Find jobs** in Chat. | Point to **checked → matched**, the filters, and the number shown on the first page. |
+| 3 | Type **I meant jobs, no internships**. Then try **Find software engineering jobs in Bengaluru**. | Show the change in filters. If a strict full-time filter removes jobs with a blank type, type **Any job type**. |
+| 4 | Click **View details** on a relevant job. Open **Can I apply?** | Show the employer source, a stated requirement, and one field the student still needs to check. |
+| 5 | Choose **Ask Nexora → Make a study plan**. Send **Make a 20-day study plan for this job, 25 minutes a day**. | Open the saved plan, complete a task, reload, and show that progress stayed. |
+| 6 | Return to the job, choose **Start mock interview**, and answer one question. | Show feedback. If time is short, leave the interview for Q&A. |
+| 7 | Choose **Save job → Saved**. | Show the original employer link, the application tracker, and where to set a reminder. |
+
+If the provider is slow, use **Find jobs → View details → Make a study plan**. This path uses the same job and profile and works without AI. The labelled **Showcase** is also available.
+
+### What students can try
+
+These are example prompts. Counts, recommendations and availability depend on the selected job, saved profile and current sources.
+
+| Where | Try this | What opens or changes |
+|---|---|---|
+| First sign-in | **Connect AI → Upload resume → Confirm resume details** | Opens chat with the reviewed profile. PDF and DOCX are supported. |
+| First sign-in | **Continue without AI → Enter details myself** | Opens the student workspace with the details you saved. |
+| Chat attachment | **+ → Upload resume** or **Upload certificate** | Opens a document review in chat. Check and edit the details before saving. |
+| Chat | “I like maths and programming. What careers fit?” | Explains options such as software, data or quantitative development, with a starting point. |
+| Chat | “Find jobs.” | Checks the catalogue. The results panel shows the total and loads 12 at a time. |
+| Chat | “Find full-time software engineering jobs worldwide.” | Applies the requested role, job type and region. |
+| Chat | “Only Bengaluru.” | Changes the current search location. |
+| Chat | “I meant jobs, no internships.” | Excludes recognised internships and drops the old internship eligibility filters. Jobs with no published type keep that label. |
+| Chat | “Clear filters.” | Starts a broad search. **Any job type** removes the job-type restriction. |
+| Find jobs | Search a company or title, then choose **Next page**. | Browses all matching pages without an AI key. |
+| Results | Choose **View details**, or type “Show me job 2.” | Opens the listing or selects that result for chat. |
+| Chat | “Compare jobs 1 and 2.” | Compares the available requirements, location and other job facts. |
+| Job details | “Can I apply?” | Explains stated requirements and which ones still need checking. |
+| Job details | “What skills should I learn for this job?” | Shows skill gaps and ways to practise. |
+| Chat | “What project should I build for this job?” | Suggests a project based on the listing and your skills. |
+| Chat | “Improve my resume for this job.” | Suggests edits using the saved profile and the job. |
+| Chat | “Make a 20-day study plan for this job, 25 minutes a day.” | Saves a plan and gives you a link to its tasks, resources and notes. |
+| Prepare | **My study plan → New study plan** or **Adjust schedule** | Creates another plan or edits the current one. Choose **Use the selected job** when starting from a listing. |
+| Chat | “Check my SQL.” | Starts a short question with a known answer. Passing can add evidence and update related unfinished study tasks. |
+| Chat | “Start a mock interview for this job.” | Starts a practice interview one question at a time. Type **stop interview** to end it. |
+| Chat | “Find interview experiences for Jane Street Quantitative Trader.” | Shows official material where available, reports where authorised and found, and labelled practice. |
+| Job details | **Save job → Saved** | Opens your tracker with dates, notes and stage changes. |
+| Chat | “I applied today.” | Asks you to confirm the tracker update for the selected job. |
+| Chat | “Remind me to follow up on 15 December 2026.” | Saves a future date for the current job. Choose a future date on demo day. Due reminders appear in the bell. |
+| Chat | **New chat → History** | Starts a separate conversation or returns to an earlier one. Close and reopen Jobs without losing the current results. |
+
+### Main files to show judges
+
+Start with the first three. Open the others when the judge asks about that feature.
+
+| File | What to point to |
+|---|---|
+| [chat.tsx](../frontend/src/components/chat.tsx) | The chat screen displays checked and matched counts, job details, and links to saved plans. |
+| [chat_routes.py](../app/chat_routes.py) | The API chooses a supported action, calls it, and sends progress and results back to the browser. |
+| [services/chat.py](../app/services/chat.py) | The search checks which filters the student asked for, examines the catalogue, and ranks the matches. |
+| [sources.py](../app/services/sources.py) | Imports public job feeds, retains source IDs and URLs, and flags listings that disappear. |
+| [career.py](../app/services/career.py) | Compares the profile with employer requirements and turns skill gaps into study tasks. |
+| [main.py](../app/main.py) | Saves study plans and tasks. Also serves job details, resumes and the tracker. |
+| [deepseek.py](../app/services/deepseek.py) | Connects to the AI provider and keeps the API key on the server. |
+| [models.py](../app/db/models.py) | Defines the student, profile, chat, job, plan and application records. |
+
+**Fast judge answers**
+
+- **Why use AI?** Students can describe what they need in their own words. AI also helps read resumes and provide mock interview feedback.
+- **How do you know what was searched?** The backend records the number checked, the number matched, and the filters. On 5 December 2026, the broad prompt checked 2,812 and the correction returned 2,638 after excluding recognised internships.
+- **Why can a narrow search give zero?** Some employers leave out job type or eligibility. The test found zero India software listings explicitly labelled full-time. **Any job type** turned up 15 when that single filter was cleared.
+- **What if the API fails?** Browse the catalogue and create a study plan directly from a job. Basic broad search and explicit plan prompts also work in chat without an AI key. AI resume review and mock feedback require a provider.
+- **What is the biggest limitation?** Coverage comes from supported public job feeds. Some listings leave out pay, job type, eligibility or deadlines. Students still use the employer’s website to apply.
+
+[System diagram](#c-how-the-application-works) · [35 judge questions](#l-questions-judges-may-ask) · [Test results](TEST_PLAN.md) · [Hackathon slides](NEXORA_HACKATHON.pptx)
+
 ## A. What is NEXORA?
 
 Nexora addresses the **TECHSIEGE Career and Placement Readiness Coach** challenge. A student often has a resume, coursework and some projects, but cannot tell which jobs fit or what to learn next. General advice rarely explains which employer requirement led to a recommendation.
@@ -10,8 +91,9 @@ Nexora reads a confirmed profile, searches public employer listings and turns ga
 
 | Student action | What Nexora does | What the student receives |
 |---|---|---|
-| Create an account and choose **Tell you about me** in chat | Asks one question at a time and saves only confirmed details, such as BTech, CSE, 2027 and Python | A reusable student profile |
-| Use **+ → Upload resume** in chat and review a PDF or DOCX | Reads local text and extracts likely fields. **Read with AI** sends the text to the selected AI provider for a second draft | Editable education, skills, projects, work history, certificates, achievements and links |
+| Sign in and choose **Upload resume** or **Enter details myself** | Guides setup before chat. Saves details such as BTech, CSE, 2027 and Python only after review | A reusable student profile |
+| Select **New chat**, or open **History** | Saves independent conversations with their own results, selected job and follow-ups | A fresh chat or the earlier conversation. History also lets you delete the open chat |
+| Use **+ → Upload resume** in chat and review a PDF or DOCX | Reads local text and extracts likely fields. A connected provider reads the text during setup. **Read with AI** is available in chat | Editable education, skills, projects, work history, certificates, achievements and links |
 | “I like maths and programming. What careers fit?” | Uses profile interests and skills to rank relevant career directions, then explains them | Options such as software engineering, backend, quant development, quant research, data, AI, cybersecurity, cloud, fintech and research |
 | “Find C++ internships in Bengaluru” | Interprets the role, skills and region and filters public listings | Jobs on the right, with source, requirements, pay and deadline when published |
 | “Only show internships in the US” | Refines the saved search | A new results list while the existing chat stays open |
@@ -21,14 +103,14 @@ Nexora reads a confirmed profile, searches public employer listings and turns ga
 | “Check my Python” | Uses a stored question and answer key | Immediate feedback and an update to relevant unfinished study tasks |
 | “Improve my resume for this job” | Compares available resume and profile information with the actual job | Suggestions about what to highlight and what details to add |
 | “What project should I build?” | Uses the job requirements and gaps | A practical project suggestion with a reason |
-| “Find public interview experiences for Jane Street Quantitative Developer” | Uses authorised Reddit access when configured and shows applicable official links | Candidate reports with links and dates where found, plus clearly labelled generated practice |
+| “Find public interview experiences for Jane Street Quantitative Developer” | Uses authorised Reddit access when configured and shows applicable official links | Candidate reports where available, official Jane Street material, and labelled practice questions |
 | “Start a Python mock interview” | Asks one question at a time and reviews each answer | Up to three rounds, explanations and saved practice history |
 | “Save this job” | Adds it to the student’s tracker | A saved item and link to **My applications** |
 | “I applied to this job today” | Shows a proposed application update before writing it | A confirmation card and application date in the tracker after approval |
 | “Remind me about the interview on 11 December 2026” | Saves the date for the selected job if it is current or future | A private in-app reminder when due |
 | “Check my public project links” | Looks up linked public GitHub repositories | Repository name, language if published, and a source link. Authorship remains unverified. |
 
-You can attach and review documents, browse jobs, run local exercises and open saved student tools before enabling the chatbot. Open **Tools** for those screens. The [interactive showcase](http://127.0.0.1:5173/showcase) uses labelled synthetic data.
+You can attach and review documents, browse jobs, run local exercises and open saved student tools before enabling the chatbot. Use **Find jobs**, **Saved** and **Prepare** in the top navigation. Open the account menu for profile, career and settings screens. The [interactive showcase](http://127.0.0.1:5173/showcase) uses labelled synthetic data.
 
 ## C. How the application works
 
@@ -54,7 +136,7 @@ flowchart LR
     Interview --> DB
 ```
 
-A laptop keeps chat on the left and jobs on the right. On a phone, choose **Chat** or **Jobs**. The job list loads further results as you scroll in that panel, while the chat box stays available. Backend progress events are sent when work begins and replies stream as text arrives.
+A laptop keeps chat on the left and jobs on the right. **Close jobs** restores a wide chat. **Show jobs** opens the same results again. On a phone, choose **Chat** or **Jobs**. The job list loads further results as you scroll in that panel, while the chat box stays available. Backend progress events are sent when work begins and replies stream as text arrives.
 
 ## D. Complete data flow
 
@@ -65,7 +147,7 @@ A laptop keeps chat on the left and jobs on the right. On a phone, choose **Chat
 5. **Fetch and filter.** Nexora refreshes stale public feeds, filters stored opportunities and reports source failures. An unavailable board retains prior records.
 6. **Save a job.** The application tracker links a student and a listing. Saving the same job reuses the record.
 7. **Check the match.** Python compares explicit requirements against the profile. Unknown information stays unknown. The AI can explain the results.
-8. **Build a plan.** The model interprets the requested duration, style and difficulty. Python selects relevant topics and resources and saves the tasks. Students can update task progress and notes.
+8. **Build a plan.** Explicit chat requests can read the number of days and minutes directly. Python saves the plan and preserves completed tasks and notes when the schedule changes. Students can update task progress and notes.
 9. **Track the application.** The student submits on the employer’s site. Editing the tracker or approving a chat proposal updates only Nexora’s record.
 10. **Create a reminder.** A date is stored against the tracker record. The inbox shows a reminder when due in IST. Read status persists.
 
@@ -99,7 +181,7 @@ A laptop keeps chat on the left and jobs on the right. On a phone, choose **Chat
 | `roadmaps`, `tasks` | A study plan belongs to a student and can reference a listing. Tasks store topic, week, resource, practice time, notes and completion. |
 | `applications`, `application_events` | A private tracker record per student and job. Events capture stage changes. Dates and links are on the tracker record. |
 | `interviews` | Private questions, answers and feedback. |
-| `chat_workspaces` | Private conversation, selected job, filters, result IDs and pending application updates. |
+| `chat_threads` | Independent chats with an owner, title, transcript, selected job, filters, result IDs and pending changes. Migration 0006 copied the existing chat state into this table. |
 | `audit` | Selected profile, match, plan, assessment and application events. |
 | `alembic_version` | Current database schema revision. |
 
@@ -111,7 +193,7 @@ The model helps with natural English, career guidance, explanation, resume extra
 
 Python owns dates, permission checks, matching weights, filters, URL rules, progress state and writes. Appending a proposed stage change does not submit an application. An explicit confirmation tied to the current proposal is required to update the tracker.
 
-Nexora sends bounded recent context and relevant profile fields. Email and account passwords are not included in ordinary chat context. A resume review sends document text only when the student selects **Read with AI**. **What I checked** contains actual sources and checks. It does not display private model reasoning.
+Nexora sends bounded recent context and relevant profile fields. Email and account passwords are not included in ordinary chat context. When AI is connected, setup explains that it sends uploaded resume text to the provider for review. In chat, students choose **Read with AI** for that step. Resume coaching can also use confirmed profile fields if the student opts in. **What I checked** contains actual sources and checks. It does not display private model reasoning.
 
 If a provider is unavailable, the app preserves prior chat, shows the failure and allows retry or reconnection. A search already finished by Python can still show results when only the written response fails. Local student tools remain usable. Resetting or changing a provider does not delete the conversation.
 
@@ -123,13 +205,21 @@ Current connection documentation [DeepSeek](https://api-docs.deepseek.com/quick_
 - **Lever** — Spotify, Zoox and Palantir.
 - **Ashby** — Notion. Board availability can vary by network and over time.
 
-These defaults are configurable in `.env`. Only publicly published boards are used. All 11 boards returned results in the live integration run. The final refresh stored 2,808 public listings with active feed status, plus two original listings marked removed. Jobs may later be added or removed by their publishers.
+These defaults are configurable in `.env`. Only publicly published boards are used. All 11 boards returned results in the live integration run. A live refresh on 5 December 2026 IST pulled 2,811 public job records on a disposable database and the live catalogue. A separate read-only check of the original 673 imports matched 536 of 538 Cloudflare IDs and URLs, and all 135 Figma IDs and URLs. Two original Cloudflare IDs were absent from the feed. Jobs may later be added or removed by their publishers.
 
 The app stores the job URL and the separately supplied application URL. It keeps the source and external ID, normalises tracking parameters for duplicate detection, and hides jobs absent from a successful feed refresh. A passed employer deadline can also close a listing. A blocked page, timeout or failed board fetch preserves the record. A feed timestamp and an application-page check are shown separately. The link checker is limited to known public job hosts.
 
-A worldwide search covers the configured boards. Country selection uses source country fields and recognised place names. It does not search every country or employer and does not assume that a remote job accepts applicants from India. Missing deadlines, pay, eligibility and location data stay unknown.
+A broad chat search checks the available catalogue across configured boards. Chat shows 12 results per page and Find jobs shows 30. The checked count shows the number examined. The matched count shows the records that survived the filters. Country selection uses source country fields and recognised place names. It does not search every country or employer and does not assume that a remote job accepts applicants from India. Missing deadlines, pay, eligibility and location data stay unknown.
 
-**Original data recheck on 4 December 2026 IST** — The historical [implementation audit](NEXORA_IMPLEMENTATION_AUDIT.md) reported 673 exact publisher matches, 431 confirmed pages and 242 unverified pages at its earlier check. The current read-only feed recheck matched **671 of 673 original IDs and URLs**. Two Cloudflare IDs were absent from the feed. The separate 673-URL page check confirmed **176**. Another **487** requests returned HTTP 403 and **10** ended without a response. They remain unverified by that check. All 673 records were retained. Original imported deadlines numbered **zero**.
+**Original imports** — The historical [implementation audit](NEXORA_IMPLEMENTATION_AUDIT.md) recorded 673 exact publisher URL matches, 431 confirmed application pages and 242 unverified pages at its earlier check. The new checks on 5 December 2026 IST used the original 673 records. Nexora recorded the second application-page check in the live database. The first read-only run confirmed 184 pages. The recorded run confirmed 179.
+
+| Publisher | Original records | Exact ID and URL match in feed | Application page confirmed | Page check blocked (403) | No HTTP response | Separate application URL | Deadline | Duplicate URLs |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Cloudflare | 538 | 536 | 179 | 354 | 5 | 0 | 0 | 0 |
+| Figma | 135 | 135 | 0 | 135 | 0 | 0 | 0 | 0 |
+| **Total** | **673** | **671** | **179** | **489** | **5** | **0** | **0** | **0** |
+
+For these imports Nexora uses the original employer URL when no separate application URL was published. Two original Cloudflare listings were absent from the current feed, and all original records remain stored. A 403 leaves the page status unknown.
 
 Public contracts [Greenhouse](https://developers.greenhouse.io/job-board.html) · [Lever](https://github.com/lever/postings-api) · [Ashby](https://developers.ashbyhq.com/docs/public-job-posting-api)
 
@@ -152,7 +242,7 @@ cd ~/Downloads/Nexora
 ./start
 ```
 
-Open [Nexora](http://127.0.0.1:5173). The first start installs missing dependencies, upgrades the local database and seeds the synthetic showcase. Run `curl -fsS http://127.0.0.1:8087/api/health` to check the API. Press **Ctrl+C** in the terminal that started Nexora to stop it, then run `./start` to restart. The same terminal shows backend and frontend logs.
+Open [Nexora](http://127.0.0.1:5173). The first start installs missing dependencies, upgrades the local database and seeds the synthetic showcase. Run `curl -fsS http://127.0.0.1:8087/api/health` to check the API. Press **Ctrl+C** in the terminal that started Nexora to stop it, then run `./start` to restart. The same terminal shows backend and frontend logs. The instance left running after this update writes to `var/nexora-local.log`. To stop it, run `ps -p "$(cat var/nexora-local.pid)" -o pid,command`. Once that shows the Nexora start process, run `kill -TERM "$(cat var/nexora-local.pid)"`.
 
 To inspect a port conflict, run `ss -ltnp | rg ':5173|:8087'`. Stop your older Nexora session or use different ports:
 
@@ -175,7 +265,7 @@ Use a separate filename for each backup. For production or custom database paths
 
 **Reset synthetic demo only.** After backing up, stop Nexora and run `.venv/bin/python -m app.db.seed_demo --reset --confirm-demo-only` from the same root. This is optional and removes demo account activity. Personal students and public jobs are kept.
 
-**Check known job links.** Apply migrations first, then run `.venv/bin/python -m app.db.verify_job_links --source greenhouse:cloudflare --source greenhouse:figma`. Add `--save` to record checks for those exact URLs. Refresh from **Tools → Find jobs → Refresh public feeds**. Use `NEXORA_BACKGROUND_REFRESH_MINUTES` if you want scheduled polling.
+**Check known job links.** Apply migrations first, then run `.venv/bin/python -m app.db.verify_job_links --source greenhouse:cloudflare --source greenhouse:figma`. Add `--save` to record checks for those exact URLs. Refresh from **Find jobs → Refresh public feeds**. Use `NEXORA_BACKGROUND_REFRESH_MINUTES` if you want scheduled polling.
 
 ## K. Hackathon demonstration
 
@@ -188,13 +278,13 @@ Use a separate filename for each backup. For production or custom database paths
 **Live demonstration.**
 
 1. Open Nexora and sign in with a test student account. Connect an authorised provider key before presenting.
-2. Select **Tell you about me** or attach a resume. Use Asha, BTech, CSE, 2027, Bengaluru, Python and one genuine example.
+2. In setup, upload a sample resume or enter details yourself. Use Asha, BTech, CSE, 2027, Bengaluru, Python and one example. Save the reviewed details to open chat.
 3. Return to chat and type “Find internships in Bengaluru.” Use “Find internships in the US” if the first result set is sparse.
 4. Open **What I checked**, then choose **View details** on a result. Explain the difference between the board timestamp and an application-page check.
-5. Click **Ask AI** and type “Can I apply? Explain which skills I should practise first.”
+5. Open **Ask Nexora** inside the job and select **Can I apply?** or **Skills to learn**. Send the suggested prompt or edit it.
 6. Type “Make a 30-day study plan with 25 minutes a day.” Open the saved plan and mark a task complete.
 7. Type “Check my Python.” Answer the question and show how the result changes related study tasks.
-8. Save the job. Type “I applied today” and approve the tracker update. Open **My applications** and show the date.
+8. Save the job. Type “I applied today” and approve the tracker update. Open **Saved** and show the date.
 9. Start “Mock interview for this role.” Answer one question and show the feedback. Explain that its questions were generated for practice.
 10. If the provider is unavailable, use the labelled showcase to demonstrate profile review, matching, local practice and the tracker. Describe which actions require live AI.
 
@@ -237,7 +327,7 @@ Use a separate filename for each backup. For production or custom database paths
 | 23 | What does a passed skill check mean? | The student answered a specific question correctly. |
 | 24 | How does a plan adapt? | It prioritises gaps, fits the requested duration, and adapts unfinished tasks for checked skills. |
 | 25 | Are interview questions from employers? | Public reports are labelled and linked. Generated mock questions are labelled as practice. |
-| 26 | What if there are no reports? | Nexora explains the coverage and offers generated practice when AI is connected. |
+| 26 | What if there are no reports? | Nexora shows available official material and labelled role practice. |
 | 27 | Can it grade arbitrary code exactly? | The mock coach explains correctness where possible. Small curated checks have known answers. |
 | 28 | Does it apply for me? | Students apply through the employer website. Nexora keeps their own record. |
 | 29 | How are credentials protected? | Server-side encryption, owner-only permissions and no key in browser storage. |
@@ -254,7 +344,7 @@ Employer coverage depends on configured public boards. Adzuna is absent and woul
 
 Local PDF reading needs selectable text. Scanned pages, two-column layouts and unusual DOCX designs can require manual correction or optional Docling model assets. The AI can make mistakes, especially about unusual job language or technical answers.
 
-Short assessments cover a small set of topics. GitHub metadata cannot establish skill or identity. Independent credential verification is outside this release. Historic interview reports depend on authorised public access. The Reddit route was not verified with live credentials. The mock interview uses AI feedback with no arbitrary code execution. Do not submit private company content to it.
+Short assessments cover a small set of topics. GitHub metadata cannot establish skill or identity. Independent credential verification is outside this release. Historic interview reports depend on authorised public access. Nexora provides official materials for selected Jane Street roles and role-based practice when candidate reports are unavailable. Other applicants’ private resumes and individual hiring outcomes are outside the product scope. The Reddit route was not verified with live credentials. The mock interview uses AI feedback with no arbitrary code execution. Do not submit private company content to it.
 
 Applications are manually submitted on company websites. Reminders appear inside Nexora. Deployments need HTTPS, private backups, appropriate network access and operations monitoring. The supported local database is SQLite. Model and Reddit requests require the user's or operator's authorised provider access.
 
@@ -303,3 +393,46 @@ Applications are manually submitted on company websites. Reminders appear inside
 | Keep a clearly labelled offline path | Makes the walkthrough possible during an outage | Low | Strong fit. The existing showcase covers it |
 
 Remove complexity that does not improve the challenge. The seven reference clones are unnecessary to run Nexora. Maintain the local interview exercise while it serves as a fallback. Consider retiring the separate marketing overview if user testing shows it causes confusion.
+
+## Files changed in this release
+
+The code checkpoint is `checkpoint/pre-chat-history`. The local databases were backed up before the schema upgrade and the listing refresh.
+
+- `README.md`
+- `app/chat_routes.py`
+- `app/db/models.py`
+- `app/db/seed_demo.py`
+- `app/main.py`
+- `app/schemas.py`
+- `app/services/career.py`
+- `app/services/chat.py`
+- `app/services/coaching.py`
+- `app/services/practice.py`
+- `app/services/public_research.py`
+- `app/services/sources.py`
+- `docs/DATA_MODEL.md`
+- `docs/DeepInterview-LICENSE.txt`
+- `docs/DeepInterview-NOTICE.txt`
+- `docs/NEXORA_HACKATHON.pptx`
+- `docs/NEXORA_MASTER_GUIDE.md`
+- `docs/SECURITY.md`
+- `docs/TEST_PLAN.md`
+- `docs/THIRD_PARTY_ATTRIBUTIONS.md`
+- `frontend/src/api.ts`
+- `frontend/src/chat.css`
+- `frontend/src/components/chat-document.tsx`
+- `frontend/src/components/chat.tsx`
+- `frontend/src/components/shared.tsx`
+- `frontend/src/components/student-setup.tsx`
+- `frontend/src/components/ui/dropdown-menu.tsx`
+- `frontend/src/components/workspace.tsx`
+- `frontend/src/pages/activity.tsx`
+- `frontend/src/pages/opportunities.tsx`
+- `frontend/src/pages/preparation.tsx`
+- `frontend/src/pages/profile.tsx`
+- `frontend/tests/browser.mjs`
+- `migrations/versions/0006_chat_threads.py`
+- `tests/chat_browser_fixture.py`
+- `tests/test_chat.py`
+- `tests/test_sources.py`
+- `tests/test_workspace.py`

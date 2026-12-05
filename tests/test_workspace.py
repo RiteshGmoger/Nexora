@@ -46,6 +46,8 @@ def test_auth_and_private_resume_review(client, settings):
     assert client.get("/api/profile").status_code == 401
     assert register(client).status_code == 201
     assert register(client).status_code == 409
+    assert client.post("/api/auth/logout").is_success
+    assert client.post("/api/auth/login", json={"email": "one@example.test", "password": "local-test-password"}).is_success
     assert client.put("/api/profile", headers={"Origin": "https://other.example.test"}, json={}).status_code == 403
     assert client.post("/api/auth/login", json={"email": "one@example.test", "password": "incorrect123"}).status_code == 401
     assert client.get("/api/jobs/orbit-swe").status_code == 404
@@ -172,7 +174,7 @@ def test_rerun_seed_and_upgrade_existing_database(settings):
         seed(db)
         assert coverage(db) == counts
         assert db.query(User).filter_by(email="existing@example.test").one().name == "Existing student"
-        assert db.execute(text("select version_num from alembic_version")).scalar() == "0005"
+        assert db.execute(text("select version_num from alembic_version")).scalar() == "0006"
 
 
 def test_demo_reset_preserves_live_records(client, settings):

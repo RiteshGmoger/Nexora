@@ -1,5 +1,6 @@
 """Interview turns and small, answer-key skill checks."""
 import json
+import re
 
 from pydantic import BaseModel, Field
 
@@ -18,6 +19,19 @@ CHECKS = {
             "Each step halves the range, requiring a logarithmic number of steps."),
 }
 ALIASES = {"data structures": "dsa", "cpp": "c++"}
+
+
+# The software questions adapt DeepInterview's generic software engineer intern playbook.
+# See docs/DeepInterview-LICENSE.txt and docs/DeepInterview-NOTICE.txt.
+def practice_questions(role):
+    if re.search(r"\b(?:quant|quantitative|trad(?:er|ing)|probability)\b", role, re.I):
+        return ["Roll two fair dice. What is the chance their total is at least 10? Explain how you counted.",
+                "A fair coin is flipped three times. What is the chance of two heads given that the first flip was heads?"]
+    if re.search(r"\b(?:data|machine learning|analytics|analyst)\b", role, re.I):
+        return ["A table has duplicate orders and missing prices. How would you check the data before calculating monthly revenue?",
+                "How would you tell whether a prediction model improved after using a new feature?"]
+    return ["Tell me about a project you enjoyed. What did you build yourself, and how did you check that it worked?",
+            "Given a list of numbers and a target, how would you find two numbers that add up to the target?"]
 
 
 class Turn(BaseModel):
@@ -40,7 +54,7 @@ def evaluate(topic, answer):
 def interview_turn(key, topic, profile, job, question="", answer="", last=False):
     instructions = ("You are running an AI-generated mock interview for an Indian college student. "
                     "Use only the stated job facts and student's experience as context. "
-                    "Return JSON with feedback and question. If an answer is present, assess correctness, "
+                    "Return JSON with feedback and question. Keep feedback to three short sentences. If an answer is present, assess correctness, "
                     "explain any specific mistake and suggest improvement. For code or maths, reason through "
                     "a small example and avoid claiming you executed code. Ask one relevant question, adapting "
                     "to the last answer, or use an empty question if this is the last turn. "

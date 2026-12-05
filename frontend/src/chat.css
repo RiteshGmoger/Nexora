@@ -23,8 +23,6 @@
 .public .stage-button[data-selected] {color:var(--theme-color);background:#e5efe5}
 .public .showcase-title .section-kicker,.public .auth-panel .section-kicker {display:none}
 .public .stage-intro [data-slot=badge],.public .stage-sample [data-slot=badge],.public .persona-grid [data-slot=badge] {color:var(--subtle);border-color:var(--line);background:var(--soft)}
-.workspace .sidebar,.workspace .topbar,.workspace-switch {background:#fff;border-color:var(--line)}
-.workspace .sidebar nav a:hover,.workspace .sidebar nav a.active,.workspace .sidebar nav a[aria-current=page],.workspace .avatar,.public .avatar {background:#e9f0e9;color:var(--theme-color)}
 .workspace .feature-icon,.workspace .listing-mark {background:#edf2ed;color:#31593c}
 .workspace .surface {box-shadow:none}
 .workspace .skeleton,.workspace .feedback:not(.error),.positive {background:#eaf3e9;color:#245c35;border-color:#d3e4d4}
@@ -32,13 +30,6 @@
 .chat-site-header {position:relative;z-index:5;display:flex;align-items:center;justify-content:space-between;min-height:63px;padding:8px clamp(14px,4vw,64px);gap:12px;background:#fff;border-bottom:1px solid var(--line)}
 .chat-header-actions {display:flex;align-items:center;gap:12px;font-size:.87rem}
 .chat-header-actions>a:hover,.guest-links a:hover {text-decoration:underline}
-.student-tools {position:relative}
-.student-tools summary {display:flex;align-items:center;gap:6px;list-style:none;padding:8px 9px;border-radius:7px}
-.student-tools summary::-webkit-details-marker {display:none}
-.student-tools[open] summary,.student-tools summary:hover {background:var(--soft)}
-.student-tools nav {position:absolute;top:calc(100% + 9px);right:0;width:210px;background:#fff;border:1px solid var(--line);border-radius:10px;padding:5px;box-shadow:0 8px 22px #14231712}
-.student-tools nav a {display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px;color:var(--ink);border-radius:6px}
-.student-tools nav a:hover {background:var(--soft)}
 .chat-shell,.guest-chat {height:100dvh;display:flex;flex-direction:column;background:var(--canvas);overflow:hidden}
 .guest-chat {overflow:auto}
 .guest-center {margin:auto;width:min(680px,calc(100% - 30px));padding:30px 0;text-align:center}
@@ -51,9 +42,6 @@
 .career-chat.chat-started {grid-template-rows:auto minmax(0,1fr) auto}
 .career-chat.has-results {grid-template-columns:minmax(0,43fr) minmax(0,57fr)}
 .chat-setup {grid-column:1/-1;display:grid;gap:8px;padding:12px clamp(14px,4vw,64px);border-bottom:1px solid var(--line);background:#fff;max-height:40dvh;overflow:auto}
-.chat-profile-strip {display:flex;align-items:center;gap:13px;flex-wrap:wrap}
-.chat-profile-strip>.actions {margin-left:auto}
-.chat-profile-strip .ai-setup {flex-basis:100%}
 .ai-copy {display:flex;align-items:center;gap:10px}
 .ai-copy h2 {font-size:.93rem;letter-spacing:-.016em}
 .ai-copy p {font-size:.78rem;color:var(--subtle);line-height:1.4;margin-top:2px}
@@ -120,7 +108,6 @@
 .chat-job-details section {display:grid;gap:9px;border-top:1px solid var(--line);padding-top:13px}
 .results-more {display:flex;justify-content:center;padding:10px 10px 20px}
 .chat-mobile-tabs {display:none}
-.chat-dock-launcher {position:fixed;z-index:12;bottom:14px;right:14px;box-shadow:0 3px 14px #14231718}
 .chat-dialog-backdrop {position:fixed;inset:0;background:#1118;z-index:40}
 .chat-dialog {position:fixed;z-index:41;left:50%;top:50%;transform:translate(-50%,-50%);width:min(420px,calc(100% - 28px));padding:20px;border:1px solid var(--line);border-radius:12px;background:#fff}
 .chat-dialog h2 {font-size:1.18rem}
@@ -131,10 +118,7 @@
   .chat-site-header .brand {font-size:1.25rem;gap:7px}
   .chat-site-header .brand-mark {width:29px;height:29px;flex-basis:29px}
   .chat-header-actions {gap:3px}
-  .chat-applications-link,.student-tools summary span,.guest-showcase {display:none}
-  .chat-profile-strip {gap:6px}
-  .chat-profile-strip>.actions {margin:0}
-  .chat-profile-strip .ai-copy {flex-basis:100%}
+  .guest-showcase {display:none}
   .chat-setup {padding:8px 12px}
   .career-chat.has-results {grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto minmax(0,1fr) auto}
   .chat-mobile-tabs {display:flex;gap:7px;padding:6px 12px;border-bottom:1px solid var(--line)}
@@ -163,7 +147,6 @@
 .public .showcase-title h1,.public .auth-panel h1 {font-size:clamp(2rem,5vw,3.4rem);letter-spacing:-.06em}
 .public .stage-navigation,.public .stage-list,.public .showcase-title,.public .auth-foot {border-color:var(--line)}
 .workspace {background:var(--canvas)}
-.workspace .sidebar {box-shadow:none}
 .notification-panel {background:#fff;border-color:var(--line);box-shadow:0 10px 24px #14231719;backdrop-filter:none}
 .notification-list li[data-unread] {background:#edf4ed;border-color:#dbe7db}
 .demo-indicator {color:var(--theme-color)}
@@ -180,9 +163,6 @@
 .section-kicker>span,.hero-eyebrow>span:first-child {background:var(--theme-color);box-shadow:none}
 
 .public-nav nav {background:var(--soft);border-color:var(--line);box-shadow:none;backdrop-filter:none}
-.workspace .sidebar,.workspace .topbar {backdrop-filter:none}
-.workspace .sidebar nav a {color:var(--subtle)}
-.workspace .sidebar nav a.active,.workspace .sidebar nav a[aria-current=page] {box-shadow:inset 2px 0 var(--theme-color)}
 .workspace .avatar,.public .avatar {border-color:var(--line)}
 .demo-indicator {background:#edf4ed;border-color:var(--line)}
 .demo-indicator>span,.notification-dot {background:var(--theme-color)}
@@ -208,7 +188,17 @@
 .ai-setup {padding:12px 14px;background:#f1f7fb;border-color:#dce9f2;border-radius:13px}
 .ai-setup .setup-icon {background:#dcece8}
 .ai-setup form input {max-width:375px}
-.chat-welcome-icon {display:none}
+.chat-welcome-icon {
+  display:grid;
+  width:54px;
+  height:54px;
+  margin-bottom:18px;
+  border-radius:17px;
+  color:#265bb0;
+  background:#eaf1ff;
+  border:1px solid #d8e5fa;
+  animation:setup-in .3s ease-out;
+}
 .chat-center {width:min(720px,calc(100% - 36px))}
 .chat-welcome h1 {font-size:clamp(2rem,4.3vw,3.45rem);letter-spacing:-.055em;line-height:1.03}
 .chat-welcome p {max-width:520px;margin:10px auto 0;font-size:1rem}
@@ -259,3 +249,98 @@
   .chat-composer textarea {min-height:44px}
   .chat-results .chat-job {padding:12px}
 }
+
+/* Shared student navigation and chat layout */
+.chat-shell,.student-workspace,.guest-chat {
+  --ink:#18263a;--subtle:#516075;--canvas:#f7f7f4;--card:#fff;--soft:#eef2f8;--line:#dce2eb;
+  --theme-color:#2457aa;--theme-color-hover:#1b478e;
+  color:var(--ink);background:var(--canvas);
+}
+.chat-shell .brand-mark,.student-workspace .brand-mark,.guest-chat .brand-mark {background:#234d91;border-color:#234d91}
+.chat-main {display:flex;flex:1;min-height:0;flex-direction:column}
+.chat-site-header {gap:20px;padding-inline:clamp(16px,3vw,42px)}
+.chat-header-actions {margin-left:auto;display:flex;align-items:center;gap:8px}
+.student-nav {display:flex;align-items:center;gap:5px}
+.student-nav>a,.student-nav>button {padding:8px 12px;border-radius:8px;font-size:.86rem;font-weight:590;color:#435575;white-space:nowrap}
+.student-nav>a:hover,.student-nav>button:hover,.student-nav>.active {background:#eaf0fb;color:#1d4e93}
+.student-workspace.workspace {display:block;min-height:100dvh}
+.student-workspace .chat-site-header {position:sticky;top:0}
+.student-workspace .workspace-content {margin-inline:auto;width:min(100%,1280px);padding-inline:clamp(14px,4vw,45px)}
+.menu-positioner {z-index:60}
+.workspace-menu {display:grid;gap:2px;padding:5px;min-width:174px;max-width:min(325px,calc(100vw - 20px));max-height:min(360px,var(--available-height));overflow:auto;background:white;border:1px solid #dbe2ed;border-radius:11px;box-shadow:0 8px 25px #1b32561f;color:#1d2b40;outline:none}
+.workspace-menu [role=menuitem] {display:flex;align-items:center;gap:8px;border-radius:6px;padding:8px 10px;font-size:.85rem;outline:none;cursor:pointer}
+.workspace-menu [role=menuitem][data-highlighted] {background:#edf2fb;color:#1c4b92}
+.workspace-menu [role=menuitem][data-disabled] {color:#6c7889;cursor:default}
+.workspace-menu .menu-danger {color:#a03135;border-top:1px solid #eee}
+.thread-name {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.career-chat {background:#fffdfa}
+.chat-setup,.chat-setup:has(.ai-connected):not(:has(.feedback)) {display:block;justify-items:stretch;padding:5px clamp(12px,3vw,36px);background:#fff;overflow:visible}
+.chat-toolbar,.chat-toolbar-right,.thread-controls {display:flex;align-items:center;gap:6px}
+.chat-toolbar {justify-content:space-between;min-height:42px}
+.chat-toolbar-right {justify-content:flex-end}
+.chat-toolbar-right>.ai-setup {position:absolute;right:12px;top:calc(100% + 6px);z-index:4;width:min(570px,calc(100% - 24px));box-shadow:0 8px 25px #1b32561f}
+.chat-setup {position:relative;z-index:3}
+.chat-toolbar .ai-connected {color:#216043}
+.chat-setup>.ai-setup {margin-block:6px}
+.chat-composer-dock {background:#fffdfa;border-top-color:#ece8df}
+.chat-composer {border-color:#c7d4e5;box-shadow:0 6px 18px #163b6b0c}
+.chat-composer:focus-within {outline-color:#557fb9}
+.chat-suggestions [data-slot=button] {background:#fff;color:#234a7d;border-color:#d6dfed}
+.chat-suggestions svg {color:#2c6098}
+.chat-message.user {background:#edf3fc;border-color:#e0e8f5}
+.chat-job-heading {grid-template-columns:auto minmax(0,1fr) auto}
+.chat-results {background:#f1f5fb}
+.results-heading {background:#f1f5fb}
+.chat-job-details>.job-chat-actions {margin-top:0}
+.chat-job-details>.job-chat-actions a[data-slot=button] {color:white}
+.reply-source {margin-top:8px;font-size:.85rem}
+.reply-source a {font-weight:620}
+.document-fields {min-inline-size:0;border:0;margin:0;padding:0}
+.student-setup {flex:1;min-height:0;overflow:auto;background:#fffdfa}
+.setup-page {width:min(100% - 30px,680px);margin:0 auto;padding:clamp(28px,6vh,68px) 0 36px;display:grid;gap:16px}
+.setup-page h1 {font-size:clamp(1.7rem,5vw,2.85rem);line-height:1.08;letter-spacing:-.048em;font-weight:660}
+.setup-page>p {font-size:.96rem;color:var(--subtle);max-width:50ch}
+.setup-steps {display:flex;gap:10px;list-style:none;margin:0 0 3px;padding:0;color:#526078;font-size:.79rem}
+.setup-steps li {display:flex;align-items:center;gap:6px;padding:5px 9px;border-radius:7px}
+.setup-steps [aria-current] {background:#ecf2fe;color:#1c4686;font-weight:620}
+.setup-page>.ai-setup {background:#eff4fc;border-color:#dce6f6}
+.setup-page>button {justify-self:start}
+.setup-choices,.setup-manual {display:grid;gap:12px;align-items:start}
+.setup-choices {display:flex;flex-wrap:wrap}
+.setup-choices small,.setup-choices .feedback {flex-basis:100%;color:var(--subtle)}
+.setup-manual summary {margin-bottom:7px;color:#254d85;font-size:.9rem}
+.setup-page .document-review {animation:setup-in .22s ease-out}
+@keyframes setup-in {from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}
+@media(max-width:740px) {
+  .chat-site-header {flex-wrap:wrap;gap:3px 10px;padding:7px 12px}
+  .student-nav {order:3;width:100%;justify-content:center;border-top:1px solid var(--line);padding-top:4px}
+  .student-nav>a,.student-nav>button {padding:6px 10px}
+  .chat-toolbar {gap:2px;min-height:38px}
+  .chat-toolbar-right,.thread-controls {gap:1px}
+  .chat-toolbar [data-slot=button] {font-size:.76rem;padding-inline:6px}
+  .chat-toolbar-right .ai-connected {font-size:.73rem}
+  .chat-toolbar-right:has(>button) .ai-connected>span {display:none}
+  .chat-job-heading {grid-template-columns:auto minmax(0,1fr)}
+  .chat-job-heading [data-slot=button] {grid-column:2;justify-self:start}
+  .chat-mobile-tabs button:last-child[aria-label] {margin-left:auto}
+}
+@media(prefers-reduced-motion:reduce) {
+  .chat-welcome-icon,.setup-page .document-review {animation:none}
+}
+
+.student-workspace .feature-icon.purple,.student-workspace .listing-mark.shade-0 {background:#e6edfb;color:#2a5195}
+.student-workspace .listing-mark.shade-1 {background:#e4f1ea;color:#28654e}
+.student-workspace .listing-mark.shade-2 {background:#faefd9;color:#835c1f}
+.student-workspace .listing-mark.shade-3 {background:#e9eef5;color:#3d5876}
+
+.student-workspace [data-slot=button].bg-neutral-700 {background:#fff;color:#25446c;border-color:var(--line)}
+.student-workspace [data-slot=button].bg-neutral-700:hover {background:#eaf0fa;border-color:#ccd9ea}
+.chat-job-match {margin-top:6px}
+.chat-job-details .chat-job-match {margin-top:0}
+
+
+.chat-search-flow {display:flex;align-items:center;gap:10px;margin:8px 0 10px;color:#2a5195;font-size:.79rem;flex-wrap:wrap}
+.chat-search-flow span {background:#eaf0fb;border:1px solid #d9e4f6;padding:4px 8px;border-radius:6px}
+.chat-search-flow strong {font-variant-numeric:tabular-nums}
+.results-heading .chat-active-filters {font-size:.75rem;color:#244d86}
+.job-pagination {display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}

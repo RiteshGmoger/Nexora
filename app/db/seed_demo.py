@@ -8,7 +8,7 @@ from sqlalchemy import delete, func, select
 from app.config import Settings
 from app.db.engine import make_engine, migrate
 from app.db.models import (
-    Application, ApplicationEvent, Assessment, Audit, ChatWorkspace, Interview, Opportunity,
+    Application, ApplicationEvent, Assessment, Audit, ChatThread, Interview, Opportunity,
     Profile, Resume, Roadmap, SessionToken, Source, Task, User, Base, new_id,
 )
 from app.schemas import ProfileData
@@ -154,7 +154,7 @@ def coverage(db):
     }
     for model in (Profile, Resume, Assessment, Roadmap, Application, Interview, Audit):
         checks[model] = db.scalar(select(func.count()).where(model.user_id.in_(users)))
-    missing = {table.name for table in Base.metadata.tables.values()} - {model.__tablename__ for model in checks} - {SessionToken.__tablename__, ChatWorkspace.__tablename__}
+    missing = {table.name for table in Base.metadata.tables.values()} - {model.__tablename__ for model in checks} - {SessionToken.__tablename__, ChatThread.__tablename__}
     if missing or not all(checks.values()):
         raise RuntimeError(f"Demo coverage check failed: {missing or [m.__tablename__ for m, n in checks.items() if not n]}")
     return {model.__tablename__: count for model, count in checks.items()}

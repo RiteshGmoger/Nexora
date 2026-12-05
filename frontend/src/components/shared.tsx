@@ -7,8 +7,8 @@ import { Card } from './ui/card'
 import { Badge } from './ui/badge'
 import type { Evidence, Job, Match } from '@/api'
 
-export function Brand({light=false}:{light?:boolean}) {
-  return <Link to="/" className={'brand '+(light?'brand-light':'')} aria-label="Nexora home"><span className="brand-mark"><i/><i/><i/></span><span>nexora<small>CAREERBRIDGE</small></span></Link>
+export function Brand({light=false,to="/"}:{light?:boolean;to?:string}) {
+  return <Link to={to} className={'brand '+(light?'brand-light':'')} aria-label="Nexora home"><span className="brand-mark"><i/><i/><i/></span><span>nexora<small>CAREERBRIDGE</small></span></Link>
 }
 export function ActionLink({to,children,quiet=false, className=''}:{to:string;children:ReactNode;quiet?:boolean;className?:string}) {
   return <Button className={className} variant={quiet?'outline':'default'} render={<Link to={to}>{children}</Link>}/>
